@@ -209,12 +209,18 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    /// Written the same way on every system.
+    fn inside(root: &Path, path: &Path) -> String {
+        let path = path.strip_prefix(root).unwrap().display().to_string();
+        path.replace('\\', "/")
+    }
+
     fn found(root: &Path) -> Vec<(String, Vec<String>)> {
         scan(root, &[])
             .into_iter()
             .filter(|p| !p.files.is_empty())
             .map(|p| {
-                let name = p.path.strip_prefix(root).unwrap().display().to_string();
+                let name = inside(root, &p.path);
                 let mut files: Vec<_> = p.files.into_iter().map(|f| f.rel_path).collect();
                 files.sort();
                 (name, files)
@@ -322,7 +328,7 @@ mod tests {
         write(root, "loose/package.json", "{}");
         let project = |path: &str| {
             let found = project_root(&root.join(path), |dir| root.starts_with(dir));
-            found.map(|p| p.strip_prefix(root).unwrap().display().to_string())
+            found.map(|p| inside(root, &p))
         };
         assert_eq!(project("shop/web").as_deref(), Some("shop"));
         assert_eq!(project("loose").as_deref(), Some("loose"));
