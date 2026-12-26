@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -5,7 +6,10 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { connect, question, type Message, type Offer } from "./connection";
 
-const path = () => join(mkdtempSync(join(tmpdir(), "env-")), "s");
+const path = () =>
+  process.platform === "win32"
+    ? `\\\\.\\pipe\\env-manager-test-${randomUUID()}`
+    : join(mkdtempSync(join(tmpdir(), "env-")), "s");
 const offer: Offer = {
   folder: "/code/shop",
   name: "shop",

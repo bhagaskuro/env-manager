@@ -1,16 +1,17 @@
 //! Writes saved env files back into a project's folder. Only files that aren't there are written,
 //! so nothing of the user's is ever replaced.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
+use dunce::canonicalize;
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::{Error, Result};
 use crate::git::is_checked_out;
 use crate::store::Store;
+use crate::system;
 use crate::view::{StoredFile, split};
 
 /// Saved env files that a project's folder doesn't have.
@@ -119,13 +120,16 @@ fn target(project: &Path, rel_path: &str) -> Option<PathBuf> {
     let (dir, name) = split(rel_path);
     let is_plain = |path: &str| {
         let mut parts = Path::new(path).components();
-        parts.all(|part| matches!(part, Component::Normal(_)))
+        // On Windows a colon would write into a hidden part of another file, and a backslash would
+        // lead to another folder.
+        !(cfg!(windows) && path.contains([':', '\\']))
+            && parts.all(|part| matches!(part, Component::Normal(_)))
     };
     if name.is_empty() || !is_plain(rel_path) {
         return None;
     }
-    let parent = fs::canonicalize(project.join(dir)).ok()?;
-    if !parent.starts_with(fs::canonicalize(project).ok()?) {
+    let parent = canonicalize(project.join(dir)).ok()?;
+    if !parent.starts_with(canonicalize(project).ok()?) {
         return None;
     }
     let path = parent.join(name);
@@ -135,12 +139,7 @@ fn target(project: &Path, rel_path: &str) -> Option<PathBuf> {
 
 /// Fails when the file exists, even as a broken link. Only the user can read the new file.
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    let mut file = options
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = system::create_private(path, false)?;
     let written = file.write_all(content).and_then(|()| file.sync_all());
     if written.is_err() {
         let _ = fs::remove_file(path);
@@ -151,7 +150,22 @@ fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    /// A link that needs no special rights, as a clone could bring along.
+    fn link(to: &Path, from: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, from).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([from, to])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
 
     #[test]
     fn never_replaces_a_file_or_leaves_the_project() {
@@ -160,8 +174,8 @@ mod tests {
         fs::create_dir_all(project.join("api")).unwrap();
         fs::create_dir(dir.path().join("elsewhere")).unwrap();
         fs::write(project.join(".env"), "MINE=1").unwrap();
-        symlink(dir.path().join("nowhere"), project.join(".env.link")).unwrap();
-        symlink(dir.path().join("elsewhere"), project.join("web")).unwrap();
+        link(&dir.path().join("nowhere"), &project.join(".env.link"));
+        link(&dir.path().join("elsewhere"), &project.join("web"));
 
         for taken in [
             ".env",
@@ -174,11 +188,12 @@ mod tests {
         ] {
             assert!(target(&project, taken).is_none(), "{taken}");
         }
+        for elsewhere in ["api\\.env", "C:.env", "api/.env:hidden"] {
+            assert_eq!(target(&project, elsewhere).is_none(), cfg!(windows));
+        }
         let api = target(&project, "api/.env").unwrap();
         write_new(&api, b"A=1").unwrap();
         assert_eq!(fs::read(&api).unwrap(), b"A=1");
-        let mode = fs::metadata(&api).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
         assert!(write_new(&api, b"A=2").is_err());
         assert!(write_new(&project.join(".env.link"), b"A=2").is_err());
         assert_eq!(fs::read(&api).unwrap(), b"A=1");

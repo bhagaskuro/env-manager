@@ -31,18 +31,21 @@ Editor + ekstensi  --(jalur lokal)---------->  Inti (Rust)  -->  SQLite terenkri
 
 ## Satu repo untuk Mac, Windows, dan Linux
 
-Ketiganya dibangun dari repo ini. Mac dikerjakan lebih dulu, lalu Windows, lalu Linux. Sekarang baru Mac yang jalan. Tampilan, enkripsi, database, parser `.env`, pemantau folder, riwayat, dan salinan production dipakai bersama. Yang berbeda hanya bagian yang menyentuh sistem:
+Ketiganya dibangun dari repo ini. Mac dikerjakan lebih dulu, lalu Windows, lalu Linux. Mac sudah dirilis. Versi Windows sudah ditulis, tapi belum dicoba di PC sungguhan. Tampilan, enkripsi, database, parser `.env`, pemantau folder, riwayat, dan salinan production dipakai bersama. Yang berbeda hanya bagian yang menyentuh sistem:
 
-| Kebutuhan | Mac (sudah jalan) | Windows (rencana) | Linux (rencana) |
+| Kebutuhan | Mac (sudah jalan) | Windows (sudah ditulis) | Linux (rencana) |
 | --- | --- | --- | --- |
-| Buka kunci | Touch ID atau password Mac | Windows Hello atau PIN | Password akun, atau sidik jari kalau didukung (polkit) |
+| Buka kunci | Touch ID atau password Mac | Windows Hello (wajah, sidik jari, PIN), atau password Windows | Password akun, atau sidik jari kalau didukung (polkit) |
 | Tempat kunci enkripsi | Keychain | Credential Manager | Secret Service (GNOME Keyring, KWallet) |
 | Jalur ke ekstensi editor | Unix domain socket | Named pipe | Unix domain socket |
+| Setelah jendela ditutup | Ikon di Dock | Ikon di pojok taskbar | Ikon di tray, kalau ada |
 | Notifikasi | Notifikasi macOS | Notifikasi Windows | Notifikasi desktop (freedesktop.org) |
 | Izin file | 0600 | Hanya akun pemiliknya (ACL) | 0600 |
 | Nyala saat login | Login Items (`SMAppService`) | Startup Apps | Autostart (`.desktop`) |
-| Mencari editor | `/Applications` | Folder instalasi Windows | `PATH` dan file `.desktop` |
+| Mencari editor | `/Applications` | Daftar aplikasi terpasang di registry | `PATH` dan file `.desktop` |
 | File instalasi | `.dmg` | Installer `.exe` | AppImage, `.deb`, `.rpm` |
+
+Kode khusus sistem ada di `src-tauri/src/system/`: satu folder per sistem, dan `unix.rs` untuk yang sama di Mac dan Linux. Kata-kata dan shortcut yang berbeda di tampilan ada di `src/platform.ts`.
 
 Yang perlu diperhatikan di Linux: sebagian komputer tidak punya Secret Service, jadi perlu cara cadangan seperti passphrase. Jumlah folder yang bisa dipantau juga dibatasi sistem (inotify), jadi folder kode yang besar perlu ditangani khusus.
 
@@ -57,7 +60,7 @@ Yang perlu diperhatikan di Linux: sebagian komputer tidak punya Secret Service, 
 - **Ekstensi** adalah tambahan. Satu ekstensi yang sama dipakai di semua turunan VS Code.
 - Ekstensi hanya memakai API VS Code standar, dan `engines.vscode` tidak boleh lebih baru dari 1.105, versi dasar Cursor saat ini (Antigravity IDE 1.107). Sekarang dipakai `^1.90.0`.
 - Paket ekstensi ikut di dalam aplikasi. Aplikasi memasangnya lewat perintah bawaan tiap editor setelah user mencentang editornya.
-- Nanti ekstensi dirilis di Open VSX (dipakai Antigravity) dan VS Code Marketplace. Cursor punya marketplace sendiri, jadi cara masuknya perlu dicek sebelum rilis.
+- Ekstensinya ada di [Open VSX](https://open-vsx.org/extension/bhagaskuro/env-manager-desktop) (dipakai Antigravity) dan [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=bhagaskuro.env-manager-desktop). Cursor punya marketplace sendiri, dan cara masuknya belum dicek.
 
 ## Cara kerja
 
@@ -90,7 +93,7 @@ Project dikenali dari path folder. Kalau folder lamanya sudah tidak ada dan repo
 
 ## Keamanan
 
-Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan yang sama dengan padanannya di tabel atas.
+Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan yang sama dengan padanannya di tabel atas. Yang berbeda di Windows ada di bawah.
 
 - Seluruh isi file env, termasuk nama key, dienkripsi dengan XChaCha20-Poly1305 lewat library yang sudah teruji.
 - Nama project, path folder, nama file, URL repo, dan tanggal tidak dienkripsi.
@@ -106,6 +109,16 @@ Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan 
 - Export satu file env meminta Touch ID atau password lagi, dan hasilnya teks biasa yang hanya bisa dibaca pemiliknya (0600).
 - Export JSON selalu meminta Touch ID atau password lagi. Default-nya terenkripsi dengan passphrase (Argon2id dan XChaCha20-Poly1305), teks biasa harus dipilih sendiri.
 
+### Yang berbeda di Windows
+
+- **Kunci enkripsi** ada di Credential Manager. User lain di PC itu tidak bisa membacanya, tapi program lain yang dijalankan user yang sama bisa. Di Mac, program lain harus minta izin dulu.
+- **Password Windows** hanya ditanya kalau Windows Hello tidak ada atau tidak bisa dipakai. Yang diterima cuma password milik akun yang sedang dipakai. Akun tanpa password lolos dengan password kosong, karena memang tidak ada yang bisa dicek.
+- **Named pipe** hanya bisa dibuka akun itu sendiri, tidak dari komputer lain. Namanya acak dan berganti setiap aplikasi dibuka, lalu dicatat di folder data supaya ekstensi bisa menemukannya.
+- **File hasil restore dan export** hanya bisa dibuka akun pemiliknya dan Windows sendiri. Di drive tanpa izin file, seperti kebanyakan USB, ini tidak bisa.
+- **Import** tidak pernah membuka alamat jaringan (`\\server\…`) yang tertulis di file, karena Windows akan mencoba login ke sana.
+- **WebView2** dari Microsoft menggambar jendelanya. Koneksi latar belakangnya dimatikan lewat pengaturan, dan `scripts/check-windows.mjs` mengecek bahwa aplikasinya tidak menghubungi komputer lain.
+- Installer belum ditandatangani, jadi SmartScreen akan memberi peringatan saat dibuka.
+
 **Batasannya:** `.env` di folder project tetap berupa teks biasa. Aplikasi ini merapikan dan mem-backup env, tidak melindungi file aslinya.
 
 ## Tahapan
@@ -115,8 +128,9 @@ Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan 
    Tambahan setelah dicoba: salin seluruh isi file, salinan env untuk production yang bisa diedit dan di-export, Touch ID yang muncul sendiri.
 3. **Restore dan ekstensi (selesai 25 Desember 2026).** Tawaran restore setelah clone, ekstensi untuk Antigravity, VS Code, dan Cursor, daftar project yang dikecualikan.
    Tambahan setelah diperiksa (26 Desember 2026): nyala saat login, import hasil export, hapus file dan project lama.
-4. **Rilis Mac.** Code signing dengan sertifikat Developer ID (build lokal sekarang memakai tanda tangan ad-hoc), notarization, file `.dmg`, ekstensi di Open VSX dan VS Code Marketplace. Langkahnya ada di [RELEASE.md](RELEASE.md).
-5. **Windows.** Bagian khusus sistem dipisah sekali supaya ketiga sistem memakai inti yang sama, lalu padanan Windows di tabel atas dibuat. Setiap perubahan di-build dan dites di tiap sistem lewat GitHub Actions. Windows Hello dan installer dicoba di PC Windows sungguhan.
+4. **Rilis Mac (selesai 26 Desember 2026).** File `.dmg` di GitHub, ekstensi di Open VSX dan VS Code Marketplace. Rilisnya tanpa notarization, karena itu butuh akun Apple berbayar. Langkahnya ada di [RELEASE.md](RELEASE.md).
+5. **Windows (kodenya selesai 26 Desember 2026, belum dirilis).** Bagian khusus sistem dipisah sekali supaya ketiga sistem memakai inti yang sama, lalu padanan Windows di tabel atas dibuat. Setiap perubahan di-build dan dites di tiap sistem lewat GitHub Actions.
+   Sebelum dirilis, yang ini harus dicoba di PC Windows sungguhan: Windows Hello, password sebagai cadangan, terkunci saat layar terkunci, notifikasi dengan tombol Restore, ikon di taskbar, nyala saat login, dan installer-nya.
 6. **Linux.** Padanan Linux di tabel atas, dicoba di beberapa distro lewat mesin virtual.
 
 Tahap 1 dianggap selesai kalau: clone atau buat project di folder kode lewat editor apa pun, project-nya muncul di aplikasi lengkap dengan isi dan URL repo, lalu ikut berubah saat `.env` diedit.

@@ -1,4 +1,5 @@
 import { FileInput, Fingerprint, Folder, Plug } from "lucide-react";
+import { system } from "../platform";
 import AppMark from "./AppMark";
 
 interface Props {
@@ -14,7 +15,10 @@ export default function FirstRun({ scanning, onChoose, onEditors, onImport }: Pr
       <div className="drag-strip" data-tauri-drag-region />
       <AppMark />
       <h1>Your env files, in one place</h1>
-      <p>Open or clone a project in any editor and its .env shows up here. Everything stays on this Mac.</p>
+      <p>
+        Open or clone a project in any editor and its .env shows up here. Everything stays on this{" "}
+        {system.computer}.
+      </p>
       <section className="step">
         <span className="step-icon">
           <Folder />
@@ -47,7 +51,7 @@ export default function FirstRun({ scanning, onChoose, onEditors, onImport }: Pr
         </span>
         <div>
           <h2>Import an export</h2>
-          <p>Optional. For env files that you exported on another Mac.</p>
+          <p>Optional. For env files that you exported on another computer.</p>
         </div>
         <button className="button" onClick={onImport}>
           Import
@@ -58,8 +62,8 @@ export default function FirstRun({ scanning, onChoose, onEditors, onImport }: Pr
           <Fingerprint />
         </span>
         <div>
-          <h2>Opens with Touch ID</h2>
-          <p>Or your Mac password. It locks again when you close it or step away.</p>
+          <h2>Opens with {system.unlock}</h2>
+          <p>Or your {system.password}. It locks again when you close it or step away.</p>
         </div>
       </section>
     </main>

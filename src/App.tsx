@@ -17,6 +17,7 @@ import Toast, { type Message } from "./components/Toast";
 import Toolbar from "./components/Toolbar";
 import { drafts } from "./drafts";
 import { filters, list, search, searchWords, type Filter } from "./format";
+import { system } from "./platform";
 
 type SheetName = "export" | "editors" | "exclude" | "excluded" | "delete";
 
@@ -47,7 +48,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     const isCurrent = () => request === latest.current;
-    // It can also be changed in System Settings.
+    // It can also be changed in the system’s settings.
     api.getLoginItem().then(setLoginItem, () => setLoginItem(null));
     try {
       const next = await api.getOverview();
@@ -163,7 +164,7 @@ export default function App() {
       setLoginItem(now);
       answerLoginOffer();
       if (now === "on") tell("Environment Manager opens at login from now on, without its window.");
-      else if (on) tell("Switch on Environment Manager in System Settings, under Login Items.");
+      else if (on) tell(`Switch on Environment Manager in ${system.loginSettings}.`);
       else tell("Environment Manager no longer opens at login.");
     });
   const include = (path: string) => run(() => api.includeFolder(path).then(refresh));
@@ -337,7 +338,7 @@ export default function App() {
         >
           {current.onDisk
             ? "This deletes its saved env files, the copies you made here, and their history. It can’t be undone. The env files in the folder itself aren’t touched."
-            : "Its folder is no longer on your Mac. This deletes its saved env files, the copies you made here, and their history. It can’t be undone. If the project comes back later, it is collected again."}
+            : `Its folder is no longer on your ${system.computer}. This deletes its saved env files, the copies you made here, and their history. It can’t be undone. If the project comes back later, it is collected again.`}
         </DeleteSheet>
       )}
       {sheet === "exclude" && current && (

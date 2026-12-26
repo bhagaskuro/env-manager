@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
@@ -19,11 +19,11 @@ use crate::export::{self, ExportFile, ExportProject};
 use crate::history::HistoryEntry;
 use crate::import::Imported;
 use crate::lock::Lock;
-use crate::mac::{self, LoginItem};
 use crate::notifications;
 use crate::restore::Offer;
 use crate::socket::Sessions;
 use crate::store::{Project, Store};
+use crate::system::{self, LoginItem};
 use crate::view::{FileView, missing_count, split};
 
 const CLIPBOARD_TIME: Duration = Duration::from_secs(60);
@@ -214,13 +214,23 @@ pub fn project_name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// `/Users/me/code` reads better as `~/code`.
+/// For the window. `/Users/me/code` reads better as `~/code`, except on Windows, where nobody
+/// writes it like that.
 fn shorten(path: &Path) -> String {
-    let home = std::env::home_dir();
-    match home.and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(inside) => format!("~/{}", inside.display()),
-        None => path.display().to_string(),
+    match cfg!(windows) {
+        true => path.display().to_string(),
+        false => portable(path),
     }
+}
+
+/// For exports: `~/code/shop` on every system, so it can be found again on another computer.
+fn portable(path: &Path) -> String {
+    let home = std::env::home_dir();
+    let Some(inside) = home.and_then(|h| path.strip_prefix(h).ok()) else {
+        return path.display().to_string();
+    };
+    let parts = inside.iter().map(|part| part.to_string_lossy());
+    format!("~/{}", parts.collect::<Vec<_>>().join("/"))
 }
 
 /// Returns whether this opened the app. Nothing happens when the person cancels, or while the
@@ -234,7 +244,8 @@ pub fn unlock(app: AppHandle, vault: State<Vault>) -> Result<bool> {
     let Ok(_asking) = vault.lock.asking.try_lock() else {
         return Ok(false);
     };
-    let opened = vault.lock.is_locked() && mac::confirm_identity("open your saved env files")?;
+    let opened =
+        vault.lock.is_locked() && system::confirm_identity(&app, "open your saved env files")?;
     if opened {
         vault.lock.unlock(now_ms());
     }
@@ -272,7 +283,7 @@ pub fn list_projects(vault: &Vault, sessions: &Sessions) -> Result<Option<Overvi
         apps.sort();
         apps.dedup();
         apps.iter()
-            .map(|app| editors::name(Path::new(app)))
+            .map(|app| system::editors::name(Path::new(app)))
             .collect()
     };
     let (outside, chosen): (Vec<_>, Vec<_>) =
@@ -337,10 +348,10 @@ pub fn copy_file(vault: State<Vault>, id: i64, file: &str) -> Result<()> {
 }
 
 fn copy_for_a_minute(secret: &str) -> Result<()> {
-    let copy = mac::copy_secret(secret)?;
+    let copy = system::copy_secret(secret)?;
     thread::spawn(move || {
-        mac::sleep_on_time(CLIPBOARD_TIME);
-        mac::clear_copied_secret(Some(copy));
+        system::sleep_on_time(CLIPBOARD_TIME);
+        system::clear_copied_secret(Some(copy));
     });
     Ok(())
 }
@@ -378,7 +389,7 @@ pub fn export_env(
     let (file_name, json) = collect(&engine.store(), id)?;
 
     // One file with everything in it deserves a second look at who is asking.
-    if !confirm(&vault, "export your env files")? {
+    if !confirm(&app, &vault, "export your env files")? {
         return Ok(None);
     }
     let bytes = match &passphrase {
@@ -407,7 +418,7 @@ fn collect(store: &Store, id: Option<i64>) -> Result<(String, Zeroizing<Vec<u8>>
         exported.push(ExportProject {
             name: project_name(&project.path),
             repository: project.remote.map(|r| r.web_url()),
-            folder: shorten(&project.path),
+            folder: portable(&project.path),
             files: files
                 .iter()
                 .map(|file| ExportFile {
@@ -481,13 +492,13 @@ pub fn export_file(
         let store = vault.unlocked()?.store();
         (store.project(id)?.path, store.file_text(id, file)?)
     };
-    if !confirm(&vault, "export this env file")? {
+    if !confirm(&app, &vault, "export this env file")? {
         return Ok(None);
     }
     save(&app, &vault, &file_name(&folder, file), text.as_bytes())
 }
 
-/// `shop-production.env`. Without a dot in front, so Finder and upload dialogs show it.
+/// `shop-production.env`. Without a dot in front, so file managers and upload dialogs show it.
 fn file_name(folder: &Path, file: &str) -> String {
     let name = split(file).1.trim_start_matches(".env").to_lowercase();
     let words = name.split(|c: char| !c.is_alphanumeric());
@@ -506,8 +517,8 @@ pub struct PickedExport {
 #[tauri::command(async)]
 pub fn pick_export(app: AppHandle, vault: State<Vault>) -> Result<Option<PickedExport>> {
     vault.unlocked()?;
-    let dialog = app.dialog().file().add_filter("JSON", &["json"]);
-    let Some(picked) = dialog.blocking_pick_file() else {
+    let picking = dialog(&app).add_filter("JSON", &["json"]);
+    let Some(picked) = picking.blocking_pick_file() else {
         return Ok(None);
     };
     vault.lock.used(now_ms());
@@ -540,22 +551,32 @@ pub fn decrypt_export(
     save(&app, &vault, &format!("{stem}-readable.json"), &json)
 }
 
+/// A system dialog for files or folders. On Windows it has to belong to the window, or it can end up
+/// behind it. On macOS that would turn it into a sheet.
+fn dialog(app: &AppHandle) -> FileDialogBuilder<Wry> {
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) if cfg!(windows) => dialog.set_parent(&window),
+        _ => dialog,
+    }
+}
+
 fn local_path(picked: FilePath) -> Result<PathBuf> {
     picked.into_path().map_err(|_| Error::NotLocal)
 }
 
-fn confirm(vault: &Vault, reason: &str) -> Result<bool> {
+fn confirm(app: &AppHandle, vault: &Vault, reason: &str) -> Result<bool> {
     let Ok(_asking) = vault.lock.asking.try_lock() else {
         return Ok(false);
     };
-    let confirmed = mac::confirm_identity(reason)?;
+    let confirmed = system::confirm_identity(app, reason)?;
     vault.lock.used(now_ms());
     Ok(confirmed)
 }
 
 fn save(app: &AppHandle, vault: &Vault, file_name: &str, bytes: &[u8]) -> Result<Option<String>> {
-    let dialog = app.dialog().file().set_file_name(file_name);
-    let Some(picked) = dialog.blocking_save_file() else {
+    let saving = dialog(app).set_file_name(file_name);
+    let Some(picked) = saving.blocking_save_file() else {
         return Ok(None);
     };
     // The app may have locked while the dialog was open.
@@ -569,7 +590,7 @@ fn save(app: &AppHandle, vault: &Vault, file_name: &str, bytes: &[u8]) -> Result
 #[tauri::command(async)]
 pub fn add_folder(app: AppHandle, vault: State<Vault>) -> Result<()> {
     let engine = vault.unlocked()?;
-    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+    let Some(picked) = dialog(&app).blocking_pick_folder() else {
         return Ok(());
     };
     let _ = app.emit("scan-started", ());
@@ -607,7 +628,7 @@ pub fn restore_for_outside(app: &AppHandle, folder: &Path) -> Result<Option<Vec<
             _ => "env files",
         };
         let reason = format!("restore {files} to {}", project_name(folder));
-        if !confirm(&vault, &reason)? {
+        if !confirm(app, &vault, &reason)? {
             return Ok(None);
         }
     }
@@ -627,7 +648,7 @@ pub fn exclude_project(vault: State<Vault>, id: i64, forget: bool) -> Result<()>
 #[tauri::command(async)]
 pub fn exclude_folder(app: AppHandle, vault: State<Vault>) -> Result<()> {
     let engine = vault.unlocked()?;
-    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+    let Some(picked) = dialog(&app).blocking_pick_folder() else {
         return Ok(());
     };
     vault.lock.used(now_ms());
@@ -641,36 +662,37 @@ pub fn include_folder(vault: State<Vault>, path: PathBuf) -> Result<()> {
 
 #[tauri::command(async)]
 pub fn login_item() -> LoginItem {
-    mac::login_item()
+    system::login_item()
 }
 
 #[tauri::command(async)]
 pub fn set_login_item(on: bool) -> Result<LoginItem> {
-    mac::set_login_item(on)
+    system::set_login_item(on)
 }
 
-/// Editors on this Mac, and any other that has asked to connect.
+/// Editors on this computer, and any other that has asked to connect.
 #[tauri::command(async)]
 pub fn editors(vault: State<Vault>, sessions: State<Sessions>) -> Result<Vec<EditorView>> {
     let known = vault.unlocked()?.store().known_editors()?;
     let connected = sessions.connected();
-    let mut apps: Vec<(String, bool)> = editors::installed()
-        .into_iter()
-        .map(|e| (e.app.to_string_lossy().into_owned(), e.command.is_some()))
-        .collect();
-    for (app, access) in &known {
-        if *access != Access::Refused && !apps.iter().any(|(listed, _)| listed == app) {
-            apps.push((app.clone(), true));
-        }
-    }
-    let view = |(app, extension): (String, bool)| EditorView {
-        name: editors::name(Path::new(&app)),
+    let view = |app: String, name: String, extension: bool| EditorView {
+        name,
         extension,
         access: known.iter().find(|(k, _)| *k == app).map(|(_, a)| *a),
         connected: connected.contains(&app),
         app,
     };
-    Ok(apps.into_iter().map(view).collect())
+    let installed = editors::installed().into_iter();
+    let mut views: Vec<EditorView> = installed
+        .map(|e| view(e.app.to_string_lossy().into(), e.name, e.command.is_some()))
+        .collect();
+    for (app, access) in &known {
+        if *access != Access::Refused && !views.iter().any(|listed| listed.app == *app) {
+            let name = system::editors::name(Path::new(app));
+            views.push(view(app.clone(), name, true));
+        }
+    }
+    Ok(views)
 }
 
 /// Makes these the only connected editors. New ones get the extension installed first.
@@ -721,6 +743,7 @@ pub fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let was_hidden = !window.is_visible().unwrap_or(true);
         let _ = window.show();
+        let _ = window.unminimize();
         let _ = window.set_focus();
         if was_hidden {
             let _ = app.emit("window-reopened", ());
@@ -738,7 +761,7 @@ pub fn open_repository(app: AppHandle, vault: State<Vault>, id: i64) -> Result<(
 }
 
 #[tauri::command(async)]
-pub fn show_in_finder(app: AppHandle, vault: State<Vault>, id: i64) -> Result<()> {
+pub fn show_in_folder(app: AppHandle, vault: State<Vault>, id: i64) -> Result<()> {
     let project = vault.unlocked()?.store().project(id)?;
     Ok(app.opener().reveal_item_in_dir(project.path)?)
 }
@@ -750,7 +773,7 @@ mod tests {
 
     /// A vault that has collected two made-up projects, one of them without an env file yet.
     fn vault(dir: &Path) -> Vault {
-        let code = fs::canonicalize(dir).unwrap().join("code");
+        let code = dunce::canonicalize(dir).unwrap().join("code");
         fs::create_dir_all(code.join("shop/.git")).unwrap();
         fs::create_dir_all(code.join("fresh/.git")).unwrap();
         fs::write(code.join("shop/.env"), "B_TOKEN=s3cret\nA_EMPTY=").unwrap();
@@ -807,7 +830,7 @@ mod tests {
         drop(store);
 
         // An app without any data takes it all over, and finds nothing new the second time.
-        let empty = Engine::open(&dir.path().join("new-mac"), Box::new(|_| {})).unwrap();
+        let empty = Engine::open(&dir.path().join("new"), Box::new(|_| {})).unwrap();
         let new = Vault::new(Ok(empty));
         *new.export() = Some(path);
         let wrong = new.read_export(Some("another phrase".into()));

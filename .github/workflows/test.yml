@@ -1,0 +1,84 @@
+name: Test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: test-${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: npm ci
+      - run: npm test
+      # The app is built around these two, so they come first.
+      - run: npm run extension && npm run build
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+      # The ones that touch the real clipboard and key store only run where nobody's are in use.
+      - run: cargo test ${{ runner.os == 'Windows' && '-- --include-ignored' || '' }}
+        working-directory: src-tauri
+
+  # Opens the real app, which the tests above don't.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - try: app
+            build: npx tauri build --debug --no-bundle
+          - try: installer
+            build: npx tauri build --bundles nsis
+    name: windows ${{ matrix.try }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: ${{ matrix.try }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci
+      - run: ${{ matrix.build }}
+      - run: node scripts/check-windows.mjs ${{ matrix.try }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-${{ matrix.try }}
+          path: |
+            check
+            src-tauri/target/release/bundle/nsis/*.exe

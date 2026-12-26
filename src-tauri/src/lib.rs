@@ -10,12 +10,12 @@ mod git;
 mod history;
 mod import;
 mod lock;
-mod mac;
 mod notifications;
 mod restore;
 mod scanner;
 mod socket;
 mod store;
+mod system;
 mod view;
 
 use std::path::PathBuf;
@@ -32,14 +32,14 @@ fn data_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
         if let Some(dir) = std::env::var_os("ENV_MANAGER_DATA_DIR") {
             return Ok(dir.into());
         }
-        return Ok(app.path().app_data_dir()?.join("dev"));
+        return Ok(app.path().app_local_data_dir()?.join("dev"));
     }
-    app.path().app_data_dir()
+    // On Windows the other data folder can travel to other computers with the user's account.
+    app.path().app_local_data_dir()
 }
 
 pub fn run() {
-    mac::leave_typing_alone();
-    tauri::Builder::default()
+    system::prepare(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -55,20 +55,22 @@ pub fn run() {
             });
             let data_dir = data_dir(&handle)?;
             app.manage(Vault::new(Engine::open(&data_dir, on_news)));
-            socket::listen(handle.clone(), &data_dir.join("editor.sock"));
+            socket::listen(handle.clone(), &data_dir);
             commands::lock_when_idle(handle.clone());
-            mac::on_screen_lock({
+            system::on_screen_lock({
                 let handle = handle.clone();
                 move || commands::lock_now(&handle)
             });
+            system::setup(app)?;
             // At login it only has to collect, so it stays out of the way until someone opens it.
-            if !mac::opened_at_login() {
+            if !system::opened_at_login() {
                 commands::show_window(&handle);
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             // Closing the window keeps the app collecting in the background, as Mac apps do.
+            // On Windows the icon in the taskbar's corner opens it again.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
@@ -109,13 +111,17 @@ pub fn run() {
             commands::login_item,
             commands::set_login_item,
             commands::open_repository,
-            commands::show_in_finder
+            commands::show_in_folder
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")
-        .run(|app, event| match event {
-            RunEvent::Reopen { .. } => commands::show_window(app),
-            RunEvent::Exit => mac::clear_copied_secret(None),
+        .run(|_app, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => commands::show_window(_app),
+            RunEvent::Exit => {
+                system::clear_copied_secret(None);
+                notifications::stop();
+            }
             _ => {}
         });
 }

@@ -1,4 +1,6 @@
-# Rilis Mac
+# Rilis
+
+Bagian ini untuk Mac. Windows ada [di bawah](#windows).
 
 Urutannya: aplikasinya dulu, baru ekstensinya. Halaman ekstensi mengarahkan orang ke halaman Releases di GitHub, jadi file `.dmg` harus sudah bisa diunduh.
 
@@ -66,6 +68,14 @@ npm run release -- --local
 ```
 
 Hasilnya bertanda tangan ad-hoc. Di Mac ini bisa langsung dipakai. Kalau diunduh orang lain, macOS menolaknya sampai mereka mengizinkannya sendiri di System Settings → Privacy & Security. Tanda tangannya juga berubah di setiap versi, jadi setelah setiap update macOS bertanya lagi soal akses ke Keychain. Petunjuknya ada di `README.md`, dan harus ada juga di catatan rilisnya bersama SHA-256 yang dicetak skrip.
+
+## Windows
+
+Belum pernah dirilis. Installer-nya dibuat GitHub Actions di setiap push, dan bisa diunduh dari halaman run-nya sebagai artifact `windows-installer`. Isinya `Environment Manager_<versi>_x64-setup.exe` dan foto layar dari pengecekan otomatis.
+
+Sebelum rilis pertama, coba installer itu di PC Windows sungguhan. Daftarnya ada di tahap 5 [PLAN.md](PLAN.md).
+
+Installer-nya tidak ditandatangani, karena sertifikatnya berbayar. Saat dibuka, SmartScreen menampilkan *Windows protected your PC*, dan orang harus memilih *More info* lalu *Run anyway*. Tulis itu di catatan rilis bersama SHA-256-nya.
 
 ## Nanti kalau rilisnya sering
 

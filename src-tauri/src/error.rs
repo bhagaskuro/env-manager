@@ -1,15 +1,17 @@
 use serde::{Serialize, Serializer};
 
+use crate::system::{COMPUTER, KEY_STORE, SYSTEM};
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Messages reach the user, so they say what happened and what to do.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("The encryption key for your saved env files is missing from this Mac’s Keychain.")]
+    #[error("The encryption key for your saved env files is missing from {KEY_STORE}.")]
     KeyMissing,
-    #[error("The Keychain didn’t return the encryption key: {0}")]
-    Keychain(String),
-    #[error("This Mac couldn’t generate random data for encryption.")]
+    #[error("The encryption key couldn’t be read from {KEY_STORE}: {0}")]
+    KeyStore(String),
+    #[error("This {COMPUTER} couldn’t generate random data for encryption.")]
     Random,
     #[error("A saved env file couldn’t be decrypted.")]
     Decrypt,
@@ -22,7 +24,7 @@ pub enum Error {
     /// The vault didn't open when the app started. Holds the reason.
     #[error("{0}")]
     Unavailable(String),
-    #[error("Your Mac couldn’t check who you are: {0}")]
+    #[error("Your {COMPUTER} couldn’t check who you are: {0}")]
     Identity(String),
     #[error("The clipboard didn’t accept the value.")]
     Clipboard,
@@ -38,7 +40,7 @@ pub enum Error {
         "Environment Manager still reads this folder, so it would come right back. Exclude it instead."
     )]
     StillWatched,
-    #[error("macOS didn’t change what opens at login: {0}")]
+    #[error("{SYSTEM} didn’t change what opens at login: {0}")]
     LoginItem(String),
     #[error("That is too much text for one env file.")]
     CopyTooLarge,
@@ -64,7 +66,7 @@ pub enum Error {
     Open(#[from] tauri_plugin_opener::Error),
     #[error("{0}")]
     Tauri(#[from] tauri::Error),
-    #[error("That place can’t be used. Pick a folder or file on this Mac.")]
+    #[error("That place can’t be used. Pick a folder or file on this {COMPUTER}.")]
     NotLocal,
 }
 

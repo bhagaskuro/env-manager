@@ -1,4 +1,4 @@
-//! Keeps saved env files out of sight until Touch ID or the Mac password says who is asking.
+//! Keeps saved env files out of sight until the system has checked who is asking.
 //!
 //! This guards the window. Collecting goes on while locked, so the encryption key stays loaded.
 
@@ -41,7 +41,7 @@ impl Lock {
         self.last_used.store(now_ms, SeqCst);
     }
 
-    /// Takes the clock time, which goes on while the Mac sleeps.
+    /// Takes the clock time, which goes on while the computer sleeps.
     pub fn is_idle(&self, now_ms: i64) -> bool {
         now_ms - self.last_used.load(SeqCst) >= IDLE_MS
     }

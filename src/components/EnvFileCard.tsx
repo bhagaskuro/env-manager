@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, CopyPlus, Download, Pencil, Trash2 } from "lucide-react";
 import * as api from "../api";
 import { drafts, type Draft } from "../drafts";
+import { isShortcut } from "../platform";
 import KeyRow from "./KeyRow";
 
 interface Props {
@@ -97,7 +98,7 @@ export default function EnvFileCard(props: Props) {
           value={draft.text}
           onChange={(event) => change({ ...draft, text: event.target.value })}
           onKeyDown={(event) => {
-            if (event.key !== "s" || !event.metaKey) return;
+            if (!isShortcut(event, "s")) return;
             event.preventDefault();
             if (changed) save(draft);
           }}

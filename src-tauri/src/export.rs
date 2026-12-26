@@ -1,9 +1,7 @@
 //! Exports to JSON, readable by anyone or encrypted with a passphrase, and reads that back.
 
 use std::fmt;
-use std::fs::{OpenOptions, Permissions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -19,6 +17,7 @@ use zeroize::Zeroizing;
 use crate::crypto::{Cipher, Key};
 use crate::env_file::Entry;
 use crate::error::{Error, Result};
+use crate::system;
 
 const APP: &str = "Environment Manager";
 /// What version 0.1.0 wrote into its exports.
@@ -203,11 +202,7 @@ fn derive_key(passphrase: &str, salt: &[u8]) -> Result<Key> {
 
 /// Writes a file that only its owner can read, also when it replaces an older one.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true).mode(0o600);
-    let mut file = options.open(path)?;
-    file.set_permissions(Permissions::from_mode(0o600))?;
-    file.write_all(bytes)?;
+    system::create_private(path, true)?.write_all(bytes)?;
     Ok(())
 }
 
@@ -294,17 +289,5 @@ mod tests {
                 Err(Error::NotAnExport)
             ));
         }
-    }
-
-    #[test]
-    fn written_files_are_private_even_when_replacing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("export.json");
-        std::fs::write(&path, "a longer old file").unwrap();
-        std::fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
-        write_private(&path, b"new").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
     }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import * as api from "../api";
 import { count } from "../format";
+import { system } from "../platform";
 import Sheet from "./Sheet";
 
 interface Props {
@@ -62,11 +63,11 @@ export default function EditorsSheet({ revision, onClose, onDone }: Props) {
       <form onSubmit={submit}>
         <p>
           A small extension tells Environment Manager which projects you open, and can put a saved .env
-          back after a clone. Everything stays on this Mac.
+          back after a clone. Everything stays on this {system.computer}.
         </p>
         <fieldset disabled={busy}>
-          <legend>Editors on this Mac</legend>
-          {editors?.length === 0 && <p>No editors found in your Applications folder.</p>}
+          <legend>Editors on this {system.computer}</legend>
+          {editors?.length === 0 && <p>{system.noEditors}</p>}
           {listed.map((editor) => (
             <label key={editor.app} className={editor.extension ? "option" : "option off"}>
               <input

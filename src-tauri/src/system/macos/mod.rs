@@ -1,20 +1,20 @@
-//! The parts of macOS that Tauri doesn't cover: Touch ID, screen locking, opening at login, a
-//! private clipboard, and who is at the other end of a socket.
+//! The parts of macOS that Tauri doesn't cover: Touch ID, screen locking, opening at login, and who
+//! is at the other end of a socket.
+
+mod clipboard;
+pub mod editors;
+pub mod key_store;
+pub mod notifications;
 
 use std::ffi::c_void;
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
 use objc2::runtime::Bool;
-use objc2_app_kit::{NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString};
 use objc2_foundation::{
     NSActivityOptions, NSAppleEventManager, NSBundle, NSDate, NSDateFormatter,
     NSDateFormatterStyle, NSDistributedNotificationCenter, NSError, NSLocale, NSNotification,
@@ -22,24 +22,31 @@ use objc2_foundation::{
 };
 use objc2_local_authentication::{LAContext, LAPolicy};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
-use serde::Serialize;
+use tauri::{App, AppHandle, Builder, Wry};
 
+use super::{LoginItem, Stream, is_test};
 use crate::error::{Error, Result};
 
-/// Debug builds started with `ENV_MANAGER_TEST` skip Touch ID, leave the real clipboard and the
-/// login items alone, and listen for a screen lock signal of their own. They also print their
-/// notifications.
-/// Release builds don't contain this.
-pub fn is_test() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("ENV_MANAGER_TEST").is_some()
+pub use clipboard::{clear_copied_secret, copy_secret};
+
+/// How the app talks about this system.
+pub const SYSTEM: &str = "macOS";
+pub const COMPUTER: &str = "Mac";
+pub const KEY_STORE: &str = "this Mac’s Keychain";
+
+/// What has to be in place before the app is built.
+pub fn prepare(builder: Builder<Wry>) -> Builder<Wry> {
+    leave_typing_alone();
+    builder
 }
 
-/// Asks for Touch ID or the Mac password. `reason` completes “Environment Manager is trying to …”.
-/// Returns false when the person cancels.
-pub fn confirm_identity(reason: &str) -> Result<bool> {
-    if is_test() {
-        return Ok(true);
-    }
+/// macOS brings its own ways to come back to an app without a window: the Dock and the menu bar.
+pub fn setup(_app: &App) -> tauri::Result<()> {
+    Ok(())
+}
+
+/// Touch ID or the Mac password. macOS puts “Environment Manager is trying to” before the reason.
+pub fn confirm_identity(_app: &AppHandle, reason: &str) -> Result<bool> {
     const PASSCODE_NOT_SET: isize = -5;
     const CANCELLED: [isize; 5] = [-1, -2, -3, -4, -9];
     let policy = LAPolicy::DeviceOwnerAuthentication;
@@ -70,8 +77,7 @@ pub fn confirm_identity(reason: &str) -> Result<bool> {
     answered.recv().unwrap_or(Ok(false))
 }
 
-/// Calls back each time the screen locks, for as long as the app runs.
-pub fn on_screen_lock(callback: impl Fn() + 'static) {
+pub fn on_screen_lock(callback: impl Fn() + Send + 'static) {
     let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| callback());
     let name = NSString::from_str(if is_test() {
         "env-manager-test.screenIsLocked"
@@ -85,28 +91,7 @@ pub fn on_screen_lock(callback: impl Fn() + 'static) {
     std::mem::forget(observer);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LoginItem {
-    On,
-    Off,
-    /// Switched off in System Settings, and only switched on again there.
-    Blocked,
-    /// This isn't an app that macOS could open, but a program on its own.
-    Unavailable,
-}
-
-/// Stands in for the real login item during tests.
-static TEST_LOGIN_ITEM: AtomicBool = AtomicBool::new(false);
-
-/// Whether macOS opens this app when the user logs in.
 pub fn login_item() -> LoginItem {
-    if is_test() {
-        return match TEST_LOGIN_ITEM.load(SeqCst) {
-            true => LoginItem::On,
-            false => LoginItem::Off,
-        };
-    }
     if NSBundle::mainBundle().bundleIdentifier().is_none() {
         return LoginItem::Unavailable;
     }
@@ -118,12 +103,7 @@ pub fn login_item() -> LoginItem {
     }
 }
 
-/// Returns what it is afterwards. If only the user can switch it on, this opens System Settings.
 pub fn set_login_item(on: bool) -> Result<LoginItem> {
-    if is_test() {
-        TEST_LOGIN_ITEM.store(on, SeqCst);
-        return Ok(login_item());
-    }
     let service = unsafe { SMAppService::mainAppService() };
     let done = match on {
         true => unsafe { service.registerAndReturnError() },
@@ -142,7 +122,7 @@ pub fn set_login_item(on: bool) -> Result<LoginItem> {
     Ok(now)
 }
 
-/// Whether macOS opened the app at login, instead of a person. Only known while the app starts.
+/// Only known while the app starts.
 pub fn opened_at_login() -> bool {
     const OPEN: u32 = u32::from_be_bytes(*b"oapp");
     const DETAILS: u32 = u32::from_be_bytes(*b"prdt");
@@ -155,7 +135,7 @@ pub fn opened_at_login() -> bool {
 }
 
 /// Turns off curly quotes, long dashes and corrections while typing. They would break an env file.
-pub fn leave_typing_alone() {
+fn leave_typing_alone() {
     let defaults = NSUserDefaults::standardUserDefaults();
     for change in [
         "QuoteSubstitution",
@@ -170,7 +150,6 @@ pub fn leave_typing_alone() {
     }
 }
 
-/// For sentences: `today at 14:32`, `on 18 Dec 2024 at 14:32`.
 pub fn friendly_date(ms: i64) -> String {
     let formatter = NSDateFormatter::new();
     formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(ns_string!(
@@ -188,9 +167,8 @@ pub fn friendly_date(ms: i64) -> String {
     }
 }
 
-/// The app at the other end of a socket, as the system knows it, or the bare program when it isn't
-/// part of an app. `None` for other users.
-pub fn connected_app(stream: &UnixStream) -> Option<PathBuf> {
+/// The app that a helper belongs to, or the bare program when it isn't part of an app.
+pub fn connected_app(stream: &Stream) -> Option<PathBuf> {
     let socket = stream.as_raw_fd();
     let (mut user, mut group) = (0, 0);
     let mut pid: libc::pid_t = 0;
@@ -224,36 +202,6 @@ pub fn connected_app(stream: &UnixStream) -> Option<PathBuf> {
     Some(app.copied().unwrap_or(program).to_path_buf())
 }
 
-/// The clipboard's change count right after our last copy.
-static OURS: Mutex<Option<isize>> = Mutex::new(None);
-
-fn clipboard() -> Retained<NSPasteboard> {
-    if is_test() {
-        return NSPasteboard::pasteboardWithName(&NSString::from_str("env-manager-test"));
-    }
-    NSPasteboard::generalPasteboard()
-}
-
-/// Copies a secret. It stays on this Mac, and clipboard managers are asked not to keep it.
-/// Returns the copy's number, to clear it with later.
-pub fn copy_secret(value: &str) -> Result<isize> {
-    let mut ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
-    let count = write_secret(&clipboard(), value)?;
-    *ours = Some(count);
-    Ok(count)
-}
-
-/// Clears one copy, or the last one with `None`, unless something else was copied since.
-pub fn clear_copied_secret(copy: Option<isize>) {
-    let mut ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(count) = *ours
-        && copy.is_none_or(|copy| copy == count)
-    {
-        clear_if_unchanged(&clipboard(), count);
-        *ours = None;
-    }
-}
-
 /// Sleeps without macOS stretching the time, which it does for apps in the background. That is
 /// where this app is while someone pastes.
 pub fn sleep_on_time(time: Duration) {
@@ -267,32 +215,9 @@ pub fn sleep_on_time(time: Duration) {
     unsafe { process.endActivity(&activity) };
 }
 
-fn write_secret(clipboard: &NSPasteboard, value: &str) -> Result<isize> {
-    clipboard.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
-    let concealed = NSString::from_str("org.nspasteboard.ConcealedType");
-    let written = clipboard.setString_forType(&NSString::from_str(value), unsafe {
-        NSPasteboardTypeString
-    }) && clipboard.setString_forType(&NSString::new(), &concealed);
-    if !written {
-        return Err(Error::Clipboard);
-    }
-    Ok(clipboard.changeCount())
-}
-
-fn clear_if_unchanged(clipboard: &NSPasteboard, count: isize) {
-    if clipboard.changeCount() == count {
-        clipboard.clearContents();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn text(clipboard: &NSPasteboard) -> Option<String> {
-        let text = clipboard.stringForType(unsafe { NSPasteboardTypeString });
-        text.map(|t| t.to_string())
-    }
 
     #[test]
     fn dates_read_well_in_a_sentence() {
@@ -304,29 +229,8 @@ mod tests {
 
     #[test]
     fn sees_which_program_is_on_the_other_end() {
-        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let (ours, _theirs) = Stream::pair().unwrap();
         let this_program = std::env::current_exe().unwrap();
         assert_eq!(connected_app(&ours), Some(this_program));
-    }
-
-    #[test]
-    fn clears_a_secret_but_never_someone_elses_copy() {
-        let clipboard = NSPasteboard::pasteboardWithUniqueName();
-        let count = write_secret(&clipboard, "s3cret ☕").unwrap();
-        assert_eq!(text(&clipboard).as_deref(), Some("s3cret ☕"));
-        let types = clipboard.types().unwrap();
-        assert!(types.iter().any(|t| t.to_string().contains("Concealed")));
-
-        clear_if_unchanged(&clipboard, count);
-        assert_eq!(text(&clipboard), None);
-
-        let count = write_secret(&clipboard, "s3cret").unwrap();
-        clipboard.clearContents();
-        clipboard.setString_forType(&NSString::from_str("mine"), unsafe {
-            NSPasteboardTypeString
-        });
-        clear_if_unchanged(&clipboard, count);
-        assert_eq!(text(&clipboard).as_deref(), Some("mine"));
-        clipboard.clearContents();
     }
 }

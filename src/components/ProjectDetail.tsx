@@ -3,6 +3,7 @@ import { ChevronRight, ExternalLink, FolderInput, FolderOpen } from "lucide-reac
 import * as api from "../api";
 import { drafts } from "../drafts";
 import { count, foundKeys, list, longDate, monogram } from "../format";
+import { system } from "../platform";
 import DeleteSheet from "./DeleteSheet";
 import DuplicateSheet from "./DuplicateSheet";
 import EnvFileCard from "./EnvFileCard";
@@ -72,7 +73,7 @@ export default function ProjectDetail(props: Props) {
           <h1>{project.name}</h1>
           <p>
             {!project.onDisk
-              ? "This folder is no longer on your Mac. Its env files are still saved here."
+              ? `This folder is no longer on your ${system.computer}. Its env files are still saved here.`
               : file
                 ? `Updated ${longDate(project.updatedAt)}`
                 : "No env files yet"}
@@ -153,9 +154,9 @@ export default function ProjectDetail(props: Props) {
           {project.onDisk && (
             <button
               className="icon-button"
-              aria-label="Show folder in Finder"
-              title="Show in Finder"
-              onClick={() => run(() => api.showInFinder(project.id))}
+              aria-label={`Show folder in ${system.files}`}
+              title={`Show in ${system.files}`}
+              onClick={() => run(() => api.showInFolder(project.id))}
             >
               <FolderOpen />
             </button>

@@ -26,3 +26,6 @@ extension/LICENSE
 *.njsproj
 *.sln
 *.sw?
+
+# Pictures from scripts/check-windows.mjs
+/check

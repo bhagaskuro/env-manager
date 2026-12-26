@@ -1,12 +1,10 @@
-//! Talks to the editor extension over a socket that only the user can open.
+//! Talks to the editor extension over a connection that only the user can open: a socket on macOS,
+//! a named pipe on Windows.
 //!
 //! Paths, file names and counts go through it. Values never do: the app itself reads and writes
 //! the env files.
 
-use std::fs::{self, Permissions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -18,15 +16,17 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::commands::{Vault, project_name, restore_for_outside};
 use crate::editors::{Access, Token};
 use crate::error::Result;
-use crate::mac;
 use crate::notifications;
 use crate::restore::Offer;
+use crate::system::{self, Listener, Stream};
 
 const MAX_LINE: u64 = 64 * 1024;
 /// After a clone, how long an editor gets to open the folder before a notification does the job.
 const TIME_TO_OPEN: Duration = Duration::from_secs(15);
 /// For the first message to arrive, and for a window to take ours.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Before waiting for the next editor, when one couldn't connect.
+const AFTER_FAILURE: Duration = Duration::from_millis(200);
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -80,7 +80,7 @@ struct Session {
     token: Token,
     access: Access,
     folders: Vec<OpenFolder>,
-    stream: UnixStream,
+    stream: Stream,
 }
 
 struct OpenFolder {
@@ -112,7 +112,7 @@ impl Session {
                 files: &offer.files,
                 values: offer.values,
                 updated_at: offer.updated_at,
-                changed: mac::friendly_date(offer.updated_at),
+                changed: system::friendly_date(offer.updated_at),
             });
         }
     }
@@ -187,14 +187,17 @@ pub fn deliver(app: &AppHandle, offer: Offer) {
 }
 
 /// Starts listening. The app works without this, so a failure is only logged.
-pub fn listen(app: AppHandle, path: &Path) {
-    let listener = match bind(path) {
+pub fn listen(app: AppHandle, data_dir: &Path) {
+    let mut listener = match Listener::bind(data_dir) {
         Ok(listener) => listener,
         Err(e) => return eprintln!("editors can’t connect: {e}"),
     };
     thread::spawn(move || {
-        for (id, stream) in (0..).zip(listener.incoming()) {
-            let Ok(stream) = stream else { continue };
+        for id in 0..=u64::MAX {
+            let Ok(stream) = listener.accept() else {
+                thread::sleep(AFTER_FAILURE);
+                continue;
+            };
             let app = app.clone();
             thread::spawn(move || {
                 let known = serve(&app, id, stream);
@@ -207,19 +210,11 @@ pub fn listen(app: AppHandle, path: &Path) {
     });
 }
 
-fn bind(path: &Path) -> std::io::Result<UnixListener> {
-    if UnixStream::connect(path).is_ok() {
-        return Err(std::io::Error::other("the app is already running"));
-    }
-    let _ = fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
-    fs::set_permissions(path, Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
 /// Runs until the window closes. Returns `None` when it never introduced itself properly.
-fn serve(app: &AppHandle, id: u64, stream: UnixStream) -> Option<()> {
-    let editor = mac::connected_app(&stream)?.to_string_lossy().into_owned();
+fn serve(app: &AppHandle, id: u64, stream: Stream) -> Option<()> {
+    let editor = system::connected_app(&stream)?
+        .to_string_lossy()
+        .into_owned();
     stream.set_write_timeout(Some(PATIENCE)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
     let mut reader = BufReader::new(stream.try_clone().ok()?);
@@ -258,7 +253,7 @@ fn serve(app: &AppHandle, id: u64, stream: UnixStream) -> Option<()> {
 }
 
 /// `None` at the end of the connection, and for anything that isn't one of our messages.
-fn read(reader: &mut BufReader<UnixStream>) -> Option<Request> {
+fn read(reader: &mut BufReader<Stream>) -> Option<Request> {
     let mut line = Token::default();
     reader.by_ref().take(MAX_LINE).read_line(&mut line).ok()?;
     serde_json::from_str(&line).ok()
@@ -325,7 +320,7 @@ mod tests {
     /// The other half of this is `Message` and `Request` in `extension/src/connection.ts`.
     #[test]
     fn speaks_the_language_of_the_extension() {
-        let (mut editor, ours) = UnixStream::pair().unwrap();
+        let (mut editor, ours) = Stream::pair().unwrap();
         editor
             .write_all(
                 b"{\"type\":\"hello\",\"token\":\"t\"}\n\
@@ -367,7 +362,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = Engine::open(dir.path(), Box::new(|_| {})).unwrap();
         let shared = Arc::new((Vault::new(Ok(engine)), Sessions::default()));
-        let (stream, _editor) = UnixStream::pair().unwrap();
+        let (stream, _editor) = Stream::pair().unwrap();
         shared.1.all().push(Session {
             id: 0,
             app: "/Applications/Cursor.app".into(),
@@ -396,7 +391,7 @@ mod tests {
 
     #[test]
     fn stops_reading_an_endless_line() {
-        let (mut editor, ours) = UnixStream::pair().unwrap();
+        let (mut editor, ours) = Stream::pair().unwrap();
         let sending = thread::spawn(move || editor.write_all(&vec![b'x'; 4 * MAX_LINE as usize]));
         assert!(read(&mut BufReader::new(ours)).is_none());
         // Hung up on, instead of read to the end.

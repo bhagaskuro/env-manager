@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { Search, X } from "lucide-react";
 import { count, monogram, shortDate, type Match } from "../format";
+import { isShortcut } from "../platform";
 
 interface Props {
   title: string;
@@ -28,7 +29,7 @@ export default function ProjectList({ title, matches, query, selected, onQuery, 
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "f" || !event.metaKey || document.querySelector("dialog[open]")) return;
+      if (!isShortcut(event, "f") || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       input.current?.select();
     };

@@ -1,11 +1,11 @@
-//! Takes the projects from an export into this app, for example on a new Mac.
+//! Takes the projects from an export into this app, for example on a new computer.
 //!
 //! Nothing that is saved here gets lost: a newer env file replaces an older one, which goes to its
 //! history, and an older one is left out.
 
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 
+use dunce::canonicalize;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -183,17 +183,38 @@ fn saved(tx: &Transaction, cipher: &Cipher, project: i64, path: &str) -> Result<
     }))
 }
 
-/// `~` is the home folder of whoever imports, so the same projects match on a new Mac.
+/// `~` is the home folder of whoever imports, so the same projects match on a new computer. A folder
+/// from another system can't exist here, but it still names the project.
 fn folder(text: &str) -> Result<PathBuf> {
-    let path = match text.strip_prefix("~/") {
-        Some(inside) => std::env::home_dir().ok_or(Error::NotLocal)?.join(inside),
-        None => PathBuf::from(text),
-    };
-    let is_plain = |p| matches!(p, Component::Normal(_) | Component::RootDir);
-    if !path.is_absolute() || !path.components().all(is_plain) {
+    let is_drive =
+        matches!(text.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic());
+    let (root, inside) = if let Some(inside) = text.strip_prefix("~/") {
+        (std::env::home_dir().ok_or(Error::NotLocal)?, inside)
+    } else if let Some(inside) = text.strip_prefix('/') {
+        (PathBuf::from("/"), inside)
+    } else if is_drive {
+        let root = format!("{}{MAIN_SEPARATOR}", &text[..2]);
+        (PathBuf::from(root), &text[3..])
+    } else if let Some(inside) = text.strip_prefix(r"\\") {
+        // Not as a real network path: Windows would log in to whatever server a file names.
+        (PathBuf::from("/"), inside)
+    } else {
         return Err(Error::NotAnExport);
+    };
+    let is_windows = is_drive || text.starts_with('\\');
+    // One part at a time, so each system puts its own separators in between.
+    let mut path = root;
+    for part in inside.split(|c| c == '/' || is_windows && c == '\\') {
+        let mut parts = Path::new(part).components();
+        let (Some(Component::Normal(_)), None) = (parts.next(), parts.next()) else {
+            return Err(Error::NotAnExport);
+        };
+        path.push(part);
     }
-    Ok(fs::canonicalize(&path).unwrap_or(path))
+    if text.starts_with('/') {
+        path = PathBuf::from(text);
+    }
+    Ok(canonicalize(&path).unwrap_or(path))
 }
 
 #[cfg(test)]
@@ -202,6 +223,7 @@ mod tests {
     use crate::crypto::random_key;
     use crate::env_file::parse;
     use crate::scanner::scan;
+    use std::fs;
 
     struct Mac {
         dir: tempfile::TempDir,
@@ -217,7 +239,7 @@ mod tests {
             Mac { dir, store }
         }
         fn code(&self) -> PathBuf {
-            fs::canonicalize(self.dir.path()).unwrap().join("code")
+            canonicalize(self.dir.path()).unwrap().join("code")
         }
         fn project(&self, name: &str, env: Option<&str>) {
             let folder = self.code().join(name);
@@ -390,11 +412,31 @@ mod tests {
             let result = mac.store.import(&export);
             assert!(matches!(result, Err(Error::NotAnExport)), "{path}");
         }
-        for folder in ["shop", "/a/../b", "~/../b", ""] {
+        for folder in ["shop", "/a/../b", "~/../b", "", "C:shop", r"C:\a\..\b"] {
             let mut project = shop(vec![file(".env", "A=1", 1)]);
             project.folder = folder.into();
             assert!(mac.store.import(&[project]).is_err(), "{folder}");
         }
         assert!(mac.store.is_empty().unwrap());
+    }
+
+    #[test]
+    fn folders_from_another_system_keep_the_name_of_their_project() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(folder("~/a b/shop").unwrap(), home.join("a b").join("shop"));
+        for text in [
+            "/Volumes/Code/shop",
+            r"D:\Code\shop",
+            r"\\nas\Work\Code\shop",
+        ] {
+            let path = folder(text).unwrap();
+            assert!(!path.to_string_lossy().starts_with(r"\\"), "{text}");
+            assert_eq!(path.file_name().unwrap(), "shop", "{text}");
+            assert_eq!(
+                path.parent().unwrap().file_name().unwrap(),
+                "Code",
+                "{text}"
+            );
+        }
     }
 }

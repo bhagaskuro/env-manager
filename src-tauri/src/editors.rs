@@ -1,9 +1,9 @@
-//! Which editors may talk to the app, and which ones are installed on this Mac.
+//! Which editors may talk to the app, and which ones are installed on this computer.
 
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::store::Store;
+use crate::system;
 
 const INSTALL_LIMIT: Duration = Duration::from_secs(60);
 const TOKEN_CONTEXT: &str = "editor-token";
@@ -141,63 +142,55 @@ impl Store {
 
 pub struct Installed {
     pub app: PathBuf,
+    pub name: String,
     /// The editor's own command, which can install extensions. `None` without extension support.
     pub command: Option<PathBuf>,
 }
 
-/// Looks for editors in the usual places. Anything built on VS Code is recognised by how it is put
-/// together, so new ones work without being listed here.
-pub fn installed() -> Vec<Installed> {
-    let mut places = vec![PathBuf::from("/Applications")];
-    places.extend(std::env::home_dir().map(|home| home.join("Applications")));
-    let mut found: Vec<Installed> = places.iter().flat_map(|place| look_in(place)).collect();
-    found.sort_by_key(|editor| (editor.command.is_none(), name(&editor.app).to_lowercase()));
-    found
+/// What anything built on VS Code says about itself. New editors are recognised by it, without being
+/// listed here.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Product {
+    /// The name of its command.
+    pub application_name: String,
+    /// The name of its program.
+    #[cfg(windows)]
+    pub name_short: String,
+    #[cfg(windows)]
+    pub name_long: String,
 }
 
-fn look_in(place: &Path) -> Vec<Installed> {
-    let entries = fs::read_dir(place).into_iter().flatten().flatten();
-    let apps = entries.map(|entry| entry.path());
-    let apps = apps.filter(|path| path.extension().is_some_and(|e| e == "app"));
-    let editors = apps.filter_map(|app| {
-        let command = extension_command(&app);
-        let name = name(&app);
-        let is_known = WITHOUT_EXTENSION
-            .iter()
-            .any(|known| name.starts_with(known));
-        (command.is_some() || is_known).then_some(Installed { app, command })
-    });
-    editors.collect()
-}
-
-fn extension_command(app: &Path) -> Option<PathBuf> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Product {
-        application_name: String,
+impl Product {
+    pub fn read(resources: &Path) -> Option<Product> {
+        let product = fs::read(resources.join("product.json")).ok()?;
+        serde_json::from_slice(&product).ok()
     }
-    let resources = app.join("Contents/Resources/app");
-    let product = fs::read(resources.join("product.json")).ok()?;
-    let product: Product = serde_json::from_slice(&product).ok()?;
-    let command = resources.join("bin").join(product.application_name);
-    command.is_file().then_some(command)
 }
 
-pub fn name(app: &Path) -> String {
-    let name = app.file_stem().unwrap_or_default();
-    name.to_string_lossy().into_owned()
+pub fn is_known(name: &str) -> bool {
+    WITHOUT_EXTENSION
+        .iter()
+        .any(|known| name.starts_with(known))
+}
+
+/// Looks for editors in the usual places. Those that can be connected come first.
+pub fn installed() -> Vec<Installed> {
+    let mut found = system::editors::find();
+    found.sort_by_key(|editor| (editor.command.is_none(), editor.name.to_lowercase()));
+    found
 }
 
 /// Installs the extension with the editor's own command. Its windows don't have to be closed.
 pub fn install_extension(editor: &Installed, package: &Path) -> Result<()> {
     let failed = |reason: String| Error::Extension {
-        editor: name(&editor.app),
+        editor: editor.name.clone(),
         reason,
     };
     let Some(command) = &editor.command else {
         return Err(failed("it doesn’t support extensions.".into()));
     };
-    let mut child = Command::new(command)
+    let mut child = system::editors::command(command)
         .arg("--install-extension")
         .arg(package)
         .arg("--force")
@@ -237,7 +230,6 @@ pub type Token = Zeroizing<String>;
 mod tests {
     use super::*;
     use crate::crypto::{Cipher, random_key};
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn an_editor_waits_until_it_is_allowed_and_only_with_its_own_token() {
@@ -263,45 +255,5 @@ mod tests {
         assert_eq!(access("/A/Code.app", "second"), Access::Waiting);
         let bytes = fs::read(dir.path().join("test.db-wal")).unwrap();
         assert!(!bytes.windows(5).any(|w| w == b"first"));
-    }
-
-    #[test]
-    fn recognises_editors_and_passes_on_why_an_install_failed() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("New Editor.app");
-        let resources = app.join("Contents/Resources/app");
-        fs::create_dir_all(resources.join("bin")).unwrap();
-        fs::create_dir_all(dir.path().join("Xcode.app")).unwrap();
-        fs::create_dir_all(dir.path().join("Music.app")).unwrap();
-        fs::write(
-            resources.join("product.json"),
-            r#"{"applicationName":"newed"}"#,
-        )
-        .unwrap();
-        let script = resources.join("bin/newed");
-        fs::write(
-            &script,
-            "#!/bin/sh\necho \"$1\" >&2\necho 'Not compatible' >&2\nexit 1",
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let mut found = look_in(dir.path());
-        found.sort_by_key(|e| e.app.clone());
-        let names: Vec<_> = found
-            .iter()
-            .map(|e| (name(&e.app), e.command.is_some()))
-            .collect();
-        assert_eq!(
-            names,
-            [("New Editor".into(), true), ("Xcode".into(), false)]
-        );
-        let failure = install_extension(&found[0], Path::new("x.vsix")).unwrap_err();
-        assert_eq!(
-            failure.to_string(),
-            "New Editor didn’t accept the extension: Not compatible"
-        );
-        fs::write(&script, "#!/bin/sh\nexit 0").unwrap();
-        install_extension(&found[0], Path::new("x.vsix")).unwrap();
     }
 }

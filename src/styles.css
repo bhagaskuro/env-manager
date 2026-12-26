@@ -17,7 +17,7 @@
   --warn: light-dark(#9a4b00, #ffb469);
   --warn-bg: light-dark(#fcebd6, rgb(255 180 105 / 0.16));
   --ok: light-dark(#1b7f43, #4fd283);
-  --mono: ui-monospace, Menlo, monospace;
+  --mono: ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
 
   font: 13px/18px -apple-system, system-ui, sans-serif;
   color: var(--text);
@@ -178,6 +178,16 @@ svg.lucide {
 .sidebar-top {
   flex: none;
   height: 42px;
+}
+/* Windows has its own title bar, so nothing has to stay clear of the window's buttons. */
+[data-system="windows"] {
+  scrollbar-width: thin;
+}
+[data-system="windows"] .drag-strip {
+  display: none;
+}
+[data-system="windows"] .sidebar-top {
+  height: 12px;
 }
 .sidebar h2 {
   margin: 17px 8px 6px;

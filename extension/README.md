@@ -1,8 +1,8 @@
 # Environment Manager Desktop
 
-Connects your editor to [Environment Manager](https://github.com/bhagaskuro/environment-manager), a free Mac app that keeps the `.env` files of all your projects in one encrypted place. No cloud, no account.
+Connects your editor to [Environment Manager](https://github.com/bhagaskuro/environment-manager), a free app for Mac and Windows that keeps the `.env` files of all your projects in one encrypted place. No cloud, no account.
 
-**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/environment-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app. For now both work on a Mac only. Windows and Linux are planned. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
+**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/environment-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app. It is out for Mac. The Windows version is being tested, and Linux is planned. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
 
 ## What it adds
 
@@ -11,7 +11,7 @@ Connects your editor to [Environment Manager](https://github.com/bhagaskuro/envi
 
 ## What it sees
 
-The extension only tells the app which folders are open. It never reads your env files or sees their values, and it makes no network connections: everything goes through a socket on your Mac that only you can open.
+The extension only tells the app which folders are open. It never reads your env files or sees their values, and it makes no network connections: everything stays on your computer, in a connection that other users can’t open.
 
 ## License
 

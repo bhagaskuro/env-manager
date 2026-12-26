@@ -2,7 +2,7 @@
 const SETTLE = 1000;
 
 /**
- * Asks for Touch ID when the person comes back to a locked window, so they don't have to press
+ * Asks for Touch ID or Windows Hello when the person comes back to a locked window, so they don't have to press
  * Unlock first. After a cancel it stays quiet until they have been away.
  */
 export class AutoUnlock {

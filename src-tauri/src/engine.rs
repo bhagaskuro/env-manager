@@ -1,12 +1,12 @@
 //! Keeps the database in step with the chosen folders while the app runs.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use dunce::canonicalize;
 use notify::event::{EventKind, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -19,6 +19,7 @@ use crate::import::Imported;
 use crate::restore::Offer;
 use crate::scanner::{covers, is_inside_skipped_dir, is_skipped_dir, project_root, scan};
 use crate::store::{Folder, Store};
+use crate::system::create_private_dir;
 
 /// Editors and git write in bursts, so wait for a pause, but not forever.
 const QUIET: Duration = Duration::from_millis(500);
@@ -107,8 +108,8 @@ impl Engine {
     }
 
     pub fn add_folder(&self, folder: &Path) -> Result<()> {
-        // FSEvents reports real paths, so symlinks such as /tmp have to be resolved first.
-        let path = fs::canonicalize(folder)?;
+        // Changes are reported with real paths, so symlinks such as /tmp have to be resolved first.
+        let path = canonicalize(folder)?;
         if is_too_broad(&path) {
             return Err(Error::FolderTooBroad);
         }
@@ -128,7 +129,7 @@ impl Engine {
     /// Collects from the project that was opened in an editor, wherever it is, and keeps watching
     /// it. Returns the project's folder, or `None` when this isn't a single project.
     pub fn open_project(&self, opened: &Path) -> Result<Option<PathBuf>> {
-        let Some(path) = project_root(&fs::canonicalize(opened)?, is_too_broad) else {
+        let Some(path) = project_root(&canonicalize(opened)?, is_too_broad) else {
             return Ok(None);
         };
         if self.store().is_excluded(&path)? {
@@ -173,7 +174,7 @@ impl Engine {
 
     /// Stops reading a folder. With `forget`, also deletes what is saved for that project.
     pub fn exclude(&self, folder: &Path, forget: Option<i64>) -> Result<()> {
-        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let folder = canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
         if is_too_broad(&folder) {
             return Err(Error::FolderTooBroad);
         }
@@ -225,7 +226,7 @@ impl Engine {
 
 /// The disk itself, the home folder, and everything above it.
 fn is_too_broad(folder: &Path) -> bool {
-    let home = std::env::home_dir().and_then(|h| fs::canonicalize(h).ok());
+    let home = std::env::home_dir().and_then(|h| canonicalize(h).ok());
     folder.parent().is_none() || home.is_some_and(|h| h.starts_with(folder))
 }
 
@@ -354,14 +355,6 @@ impl Scope {
     }
 }
 
-fn create_private_dir(dir: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    Ok(builder.create(dir)?)
-}
-
 /// A panic elsewhere must not lock the user out of their data.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -377,11 +370,12 @@ pub fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use notify::event::{CreateKind, DataChange, RemoveKind, RenameMode};
+    use std::fs;
 
     #[test]
     fn filters_out_everyday_noise() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = canonicalize(dir.path()).unwrap();
         fs::create_dir_all(root.join("shop/src")).unwrap();
         fs::create_dir_all(root.join("shop/node_modules")).unwrap();
         fs::write(root.join("shop/src/app.ts"), "").unwrap();
@@ -557,7 +551,7 @@ mod tests {
         live.engine.add_folder(live.dir.path()).unwrap();
         let folders = live.engine.store().folders().unwrap();
         assert_eq!(folders.len(), 1);
-        assert_eq!(folders[0].path, fs::canonicalize(live.dir.path()).unwrap());
+        assert_eq!(folders[0].path, canonicalize(live.dir.path()).unwrap());
         live.engine.remove_folder(&folders[0].path).unwrap();
         assert!(live.engine.store().folders().unwrap().is_empty());
     }
@@ -590,7 +584,7 @@ mod tests {
                 name,
             ],
         );
-        fs::canonicalize(live.code().join(name)).unwrap()
+        canonicalize(live.code().join(name)).unwrap()
     }
 
     #[test]
@@ -654,7 +648,7 @@ mod tests {
         live.wait_until("the new clone", |store| !store.is_empty().unwrap());
 
         // A folder that isn't read any more can stay where it is.
-        let code = fs::canonicalize(live.code()).unwrap();
+        let code = canonicalize(live.code()).unwrap();
         live.engine.remove_folder(&code).unwrap();
         live.engine.forget(only().id).unwrap();
         assert!(live.engine.store().is_empty().unwrap() && shop.exists());
@@ -667,7 +661,7 @@ mod tests {
         fs::create_dir_all(outside.join("src")).unwrap();
         fs::write(outside.join(".env"), "A=1").unwrap();
         git(&outside, &["init", "-q"]);
-        let api = fs::canonicalize(&outside).unwrap();
+        let api = canonicalize(&outside).unwrap();
 
         let holder = live.dir.path().join("outside");
         assert_eq!(live.engine.open_project(&holder).unwrap(), None);

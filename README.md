@@ -5,14 +5,14 @@ A desktop app for Mac, Windows and Linux that collects the `.env` files from all
 | System | Status |
 | --- | --- |
 | Mac | Works. [Download it](https://github.com/bhagaskuro/environment-manager/releases), not notarized by Apple |
-| Windows | Planned. It doesn't run there yet |
+| Windows | Written, but not yet tried on a real PC. There is no download yet |
 | Linux | Planned, after Windows. It doesn't run there yet |
 
-All three share this repository. What follows describes the Mac version.
+All three share this repository. What follows describes the Mac version. [Windows](#on-windows) has its own section.
 
 Pick the folder where you keep your code. Every project in it shows up with its env files and its GitHub or GitLab address. New clones, new projects and edits are picked up within a second or so, whichever editor you use. If you delete a project or its `.env`, the last saved values stay in the app.
 
-> Early development. The app installs its editor extension for you. It is also on [Open VSX](https://open-vsx.org/extension/bhagaskuro/env-manager-desktop). See the [plan](docs/PLAN.md) (in Indonesian), also for what Windows and Linux still need.
+> Early development. The app installs its editor extension for you. It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=bhagaskuro.env-manager-desktop) and [Open VSX](https://open-vsx.org/extension/bhagaskuro/env-manager-desktop). See the [plan](docs/PLAN.md) (in Indonesian), also for what Linux still needs.
 
 ## Install it on a Mac
 
@@ -51,16 +51,28 @@ The app never changes an env file in your projects. It only creates missing ones
 
 The extension talks to the app through a socket that only your Mac user can open. It sends folder paths, and gets back file names, dates and the number of values. The values themselves never go through it: the app writes the file. If the app is locked, a restore asks for Touch ID or your password first. An editor's permission covers the whole editor, so other extensions running in it could ask for the same things.
 
+## On Windows
+
+The same app, with the parts of Windows that do the same job:
+
+- **Lock:** Windows Hello, or your Windows password on a PC without it. It locks when you close the window, when Windows locks or another user takes over, and after 5 minutes without use.
+- **Closing the window:** the app keeps collecting, and its icon in the corner of the taskbar opens it again. *Quit* is in that icon's menu.
+- **Encryption key:** in the Windows Credential Manager. Other users of the PC can't read it, but any program that you run can. On a Mac, other programs have to ask first.
+- **Restored files and exports:** only your account and Windows itself can open them. A drive that has no permissions, like most USB sticks, can't do that.
+- **Editors:** the extension uses a named pipe that only your account can open, with a new name each time the app starts.
+- **Clipboard:** what you copy stays out of the clipboard history and isn't sent to your other devices.
+- **The window** is drawn by Microsoft Edge WebView2, which is part of Windows 11 and most Windows 10 PCs. If it is missing, the installer downloads it from Microsoft.
+
 ## Run it from source
 
-For now this works on a Mac only. You need macOS 14.5 or later, Xcode Command Line Tools, Node.js and [Rust](https://rustup.rs).
+You need Node.js and [Rust](https://rustup.rs). On a Mac also macOS 14.5 or later and Xcode Command Line Tools, and on Windows the [Microsoft C++ Build Tools](https://v2.tauri.app/start/prerequisites/#windows).
 
 ```sh
 npm install
 npm run tauri dev
 ```
 
-Development builds keep their own data and leave your Keychain alone. Their key is a plain file next to the database, so use sample projects with them. To build the app itself:
+Development builds keep their own data and leave your Keychain or Credential Manager alone. Their key is a plain file next to the database, so use sample projects with them. To build the app itself:
 
 ```sh
 npm run tauri build
@@ -76,10 +88,13 @@ Both commands also package the extension, because the app carries it along. Befo
 | `npm run extension` | Packages the editor extension as `extension/env-manager.vsix` |
 | `npm test` | Tests for the interface and the extension |
 | `cargo test` in `src-tauri` | Tests for the parser, encryption, database, lock, export, import, folder watching, restore and editor permissions |
-| `cargo test keychain -- --ignored` in `src-tauri` | Keychain test. Adds a temporary item and removes it |
+| `cargo test key_store -- --ignored` in `src-tauri` | Keychain or Credential Manager test. Adds a temporary item and removes it |
+| `node scripts/check-windows.mjs app` | On Windows, after `npx tauri build --debug --no-bundle`: opens the real app and tries it with made-up projects |
 | `npm run release -- --local` | Runs all tests and builds a `.dmg` for this Mac. [How to release](docs/RELEASE.md) (in Indonesian) |
 
-Development builds started with `ENV_MANAGER_TEST=1` skip Touch ID, use a separate clipboard and only pretend to change the login item, for automated checks. `ENV_MANAGER_DATA_DIR` moves their data somewhere else. Release builds have neither switch. To point the extension at such a build, start the editor with `ENV_MANAGER_SOCKET` set to the `editor.sock` in that folder and `--extensionDevelopmentPath` set to `extension`.
+GitHub Actions runs all of this on a Mac and on Windows for every push, and builds the Windows installer.
+
+Development builds started with `ENV_MANAGER_TEST=1` skip Touch ID and Windows Hello, use a separate clipboard and only pretend to change the login item, for automated checks. `ENV_MANAGER_DATA_DIR` moves their data somewhere else. Release builds have neither switch. To point the extension at such a build, start the editor with the same `ENV_MANAGER_DATA_DIR` and `--extensionDevelopmentPath` set to `extension`.
 
 macOS refuses notifications from apps in a temporary folder or without a signature, so run a bundled app from a normal place to see them.
 

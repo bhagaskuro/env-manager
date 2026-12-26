@@ -7,9 +7,12 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
+use crate::system::{self, key_store};
 
 pub type Key = Zeroizing<[u8; 32]>;
 
+/// The name of the key in the system's store. With another name, saved data can't be read any more.
+const SERVICE: &str = "com.bhagaskuro.envmanager";
 const FORMAT: u8 = 1;
 const NONCE_LEN: usize = 24;
 
@@ -71,15 +74,15 @@ pub fn random_key() -> Result<Key> {
 /// Loads the key, creating one only when nothing has been stored yet. If data exists but its key
 /// is gone, a new key would make that data unreadable without anyone noticing, so that fails.
 ///
-/// The key lives in the macOS Keychain. Debug builds use a file next to their own separate
-/// database instead: each rebuild has a new signature, and the Keychain would ask for a password
-/// every time.
+/// The key lives in the system's own store, such as the Keychain. Debug builds use a file next to
+/// their own separate database instead: each rebuild has a new signature, and the Keychain would ask
+/// for a password every time.
 pub fn load_or_create_key(data_dir: &Path, has_data: bool) -> Result<Key> {
     let use_file = cfg!(debug_assertions);
     let stored = if use_file {
         key_file::read(data_dir)?
     } else {
-        keychain::read(keychain::SERVICE)?
+        key_store::read(SERVICE)?
     };
     if let Some(bytes) = stored {
         let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::KeyMissing)?;
@@ -92,35 +95,10 @@ pub fn load_or_create_key(data_dir: &Path, has_data: bool) -> Result<Key> {
     if use_file {
         key_file::write(data_dir, key.as_slice())?;
     } else {
-        keychain::write(keychain::SERVICE, key.as_slice())?;
+        key_store::write(SERVICE, key.as_slice())?;
     }
     Ok(key)
 }
-
-#[cfg(target_os = "macos")]
-mod keychain {
-    use super::*;
-    use security_framework::passwords::{get_generic_password, set_generic_password};
-
-    pub const SERVICE: &str = "com.bhagaskuro.envmanager";
-    const ACCOUNT: &str = "vault-key";
-    const NOT_FOUND: i32 = -25300;
-
-    pub fn read(service: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        match get_generic_password(service, ACCOUNT) {
-            Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
-            Err(e) if e.code() == NOT_FOUND => Ok(None),
-            Err(e) => Err(Error::Keychain(e.to_string())),
-        }
-    }
-
-    pub fn write(service: &str, key: &[u8]) -> Result<()> {
-        set_generic_password(service, ACCOUNT, key).map_err(|e| Error::Keychain(e.to_string()))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-compile_error!("Environment Manager needs a system key store, and only macOS has one so far.");
 
 mod key_file {
     use super::*;
@@ -135,11 +113,7 @@ mod key_file {
     }
 
     pub fn write(data_dir: &Path, key: &[u8]) -> Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(data_dir.join("dev.key"))?.write_all(key)?;
+        system::create_private(&data_dir.join("dev.key"), false)?.write_all(key)?;
         Ok(())
     }
 }
@@ -187,18 +161,18 @@ mod tests {
         ));
     }
 
-    /// Debug builds never use the Keychain, so check it on request:
-    /// `cargo test keychain -- --ignored`
+    /// Debug builds never use the system's store, so check it on request:
+    /// `cargo test key_store -- --ignored`
     #[test]
-    #[ignore = "adds a temporary item to your login Keychain"]
-    fn keychain_round_trip() {
-        let service = format!("{}.test-{}", keychain::SERVICE, std::process::id());
-        assert!(keychain::read(&service).unwrap().is_none());
+    #[ignore = "adds a temporary item to your Keychain or Credential Manager"]
+    fn key_store_round_trip() {
+        let service = format!("{SERVICE}.test-{}", std::process::id());
+        assert!(key_store::read(&service).unwrap().is_none());
         let key = random_key().unwrap();
-        keychain::write(&service, key.as_slice()).unwrap();
-        let stored = keychain::read(&service);
-        security_framework::passwords::delete_generic_password(&service, "vault-key").unwrap();
+        key_store::write(&service, key.as_slice()).unwrap();
+        let stored = key_store::read(&service);
+        key_store::delete(&service);
         assert_eq!(stored.unwrap().unwrap().as_slice(), key.as_slice());
-        assert!(keychain::read(&service).unwrap().is_none());
+        assert!(key_store::read(&service).unwrap().is_none());
     }
 }

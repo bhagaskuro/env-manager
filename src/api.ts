@@ -100,7 +100,7 @@ export interface Imported {
   kept: number;
 }
 
-/** `blocked` was switched off in System Settings. `unavailable` is a build that isn't an app. */
+/** `blocked` was switched off in the system’s settings. `unavailable` is a build that isn't an app. */
 export type LoginItem = "on" | "off" | "blocked" | "unavailable";
 
 /** Points at one value, now or in an earlier version. */
@@ -179,7 +179,7 @@ export const getLoginItem = () => invoke<LoginItem>("login_item");
 export const setLoginItem = (on: boolean) => invoke<LoginItem>("set_login_item", { on });
 
 export const openRepository = (id: number) => invoke<void>("open_repository", { id });
-export const showInFinder = (id: number) => invoke<void>("show_in_finder", { id });
+export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id });
 
 interface Events {
   "projects-changed": null;
