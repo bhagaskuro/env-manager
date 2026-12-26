@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds Env Manager for all Macs and wraps it in a .dmg, in release/.
+# Builds Environment Manager for all Macs and wraps it in a .dmg, in release/.
 #
 #   npm run release              signed with Developer ID and notarized by Apple, for everyone
-#   npm run release -- --local   not notarized, to try the .dmg on this Mac
+#   npm run release -- --local   not notarized. People have to allow it in System Settings
 #
 # docs/RELEASE.md says what to set up first. No password or token goes through this script: the
 # certificate and the notarization login both stay in the Keychain.
@@ -10,10 +10,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROFILE=env-manager
-NAME="Env Manager"
+NAME="Environment Manager"
 VERSION=$(node -p 'require("./package.json").version')
 APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/$NAME.app"
-DMG="release/Env-Manager-$VERSION.dmg"
+DMG="release/Environment-Manager-$VERSION.dmg"
 
 fail() {
   echo "error: $*" >&2
@@ -45,13 +45,15 @@ notarize() {
 
 npm test
 (cd src-tauri && cargo test --quiet)
-npx tauri build --bundles app --target universal-apple-darwin \
+# Rust writes the paths of its sources into the app. Those would name the home folder of this Mac.
+RUSTFLAGS="--remap-path-prefix=$HOME=/build" npx tauri build --bundles app --target universal-apple-darwin \
   --config "$(node -p 'JSON.stringify({ bundle: { macOS: { signingIdentity: process.argv[1] } } })' "$IDENTITY")"
 
 codesign --verify --deep --strict "$APP"
 [ "$(lipo -archs "$APP/Contents/MacOS/env-manager" | xargs -n1 | sort | xargs)" = "arm64 x86_64" ] ||
   fail "the app isn't built for all Macs"
 if grep -q "ENV_MANAGER_TEST" "$APP/Contents/MacOS/env-manager"; then fail "this build has test switches"; fi
+if grep -q "$HOME/" "$APP/Contents/MacOS/env-manager"; then fail "this build has paths of this Mac in it"; fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -75,6 +77,6 @@ if is_public; then
   xcrun stapler staple "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose "$DMG"
 else
-  echo "Not notarized: other Macs will refuse to open this one."
+  echo "Not notarized: other Macs refuse to open this one until it is allowed in System Settings."
 fi
 shasum -a 256 "$DMG"

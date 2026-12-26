@@ -11,7 +11,7 @@ export default function Locked({ failure, onUnlock }: Props) {
     <main className="centered">
       <div className="drag-strip" data-tauri-drag-region />
       <AppMark />
-      <h1>Env Manager is locked</h1>
+      <h1>Environment Manager is locked</h1>
       <p>Use Touch ID or your Mac password to see your saved env files.</p>
       <button className="unlock" onClick={onUnlock}>
         <Fingerprint />

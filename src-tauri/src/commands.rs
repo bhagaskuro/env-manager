@@ -396,7 +396,7 @@ fn collect(store: &Store, id: Option<i64>) -> Result<(String, Zeroizing<Vec<u8>>
     };
     let file_name = match id {
         Some(_) => format!("{}-env.json", project_name(&projects[0].path)),
-        None => "env-manager-export.json".to_string(),
+        None => "environment-manager-export.json".to_string(),
     };
     let mut exported = Vec::new();
     for project in projects {
@@ -793,7 +793,7 @@ mod tests {
         let store = vault.unlocked().unwrap().store();
 
         let (file_name, json) = collect(&store, None).unwrap();
-        assert_eq!(file_name, "env-manager-export.json");
+        assert_eq!(file_name, "environment-manager-export.json");
         let path = dir.path().join(file_name);
         export::write_private(&path, &export::encrypt(&json, "sample phrase").unwrap()).unwrap();
         let opened = export::decrypt(&fs::read(&path).unwrap(), "sample phrase").unwrap();

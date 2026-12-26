@@ -96,8 +96,8 @@ export default function ProjectDetail(props: Props) {
             <strong>This folder is excluded</strong>
             <p>
               {file
-                ? "Env Manager no longer reads it. What was saved before stays here."
-                : "Env Manager no longer reads it."}
+                ? "Environment Manager no longer reads it. What was saved before stays here."
+                : "Environment Manager no longer reads it."}
             </p>
           </div>
           <button className="button" onClick={onExcluded}>
@@ -215,7 +215,7 @@ export default function ProjectDetail(props: Props) {
           }}
         >
           {project.files.some((f) => f.copy && sheet.files.includes(f.path))
-            ? "Its values and history are saved only in Env Manager, so this can’t be undone. The env files in the project folder aren’t touched."
+            ? "Its values and history are saved only in Environment Manager, so this can’t be undone. The env files in the project folder aren’t touched."
             : `${list(sheet.files)} ${sheet.files.length > 1 ? "aren’t" : "isn’t"} in the project folder any more. This deletes the saved values with their history, and can’t be undone.`}
         </DeleteSheet>
       )}

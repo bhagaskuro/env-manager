@@ -42,7 +42,7 @@ export default function ExcludeSheet({ project, onClose, onDone }: Props) {
   return (
     <Sheet title={`Exclude ${project.name}?`} onClose={onClose}>
       <form onSubmit={submit}>
-        <p>Env Manager stops reading this folder. The env files in the folder itself aren’t touched.</p>
+        <p>Environment Manager stops reading this folder. The env files in the folder itself aren’t touched.</p>
         <fieldset>
           <legend>What is already saved</legend>
           {option(false, "Keep it", "The project stays in the list as it is now.")}

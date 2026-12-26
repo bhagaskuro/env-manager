@@ -12,7 +12,7 @@ interface Props {
 export default function ExcludedSheet({ folders, onAdd, onRemove, onClose }: Props) {
   return (
     <Sheet title="Excluded folders" onClose={onClose}>
-      <p>Env Manager never reads these folders or anything in them.</p>
+      <p>Environment Manager never reads these folders or anything in them.</p>
       <ul className="card rows">
         {folders.length === 0 && <li className="blank">No excluded folders</li>}
         {folders.map((folder) => (

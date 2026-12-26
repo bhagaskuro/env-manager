@@ -65,7 +65,7 @@ export default function EnvFileCard(props: Props) {
   const title = (
     <div className="title">
       <h2>{file.path}</h2>
-      {file.copy && <p>Only in Env Manager</p>}
+      {file.copy && <p>Only in Environment Manager</p>}
     </div>
   );
 

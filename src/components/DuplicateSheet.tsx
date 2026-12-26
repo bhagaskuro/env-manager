@@ -33,8 +33,8 @@ export default function DuplicateSheet({ project, file, onClose, onDone }: Props
     <Sheet title={`Duplicate ${file.keySource ?? file.path}`} onClose={onClose}>
       <form onSubmit={submit}>
         <p>
-          Makes a copy with values you can change, for example for production. It’s saved only in Env
-          Manager. Your {file.path} and the project folder stay as they are.
+          Makes a copy with values you can change, for example for production. It’s saved only in
+          Environment Manager. Your {file.path} and the project folder stay as they are.
         </p>
         <div className="field">
           <label htmlFor="copy-name">Name</label>

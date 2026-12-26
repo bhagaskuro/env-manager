@@ -120,7 +120,7 @@ mod keychain {
 }
 
 #[cfg(not(target_os = "macos"))]
-compile_error!("Env Manager needs a system key store, and only macOS has one so far.");
+compile_error!("Environment Manager needs a system key store, and only macOS has one so far.");
 
 mod key_file {
     use super::*;

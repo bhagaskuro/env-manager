@@ -101,7 +101,7 @@ export function useSampleData() {
         case "export_env":
           return "~/Desktop/storefront-api-env.json";
         case "pick_export":
-          return { name: "env-manager-export.json", encrypted: !options.has("plain") };
+          return { name: "environment-manager-export.json", encrypted: !options.has("plain") };
         case "import_export":
           if (passphrase === "wrong") {
             throw "That passphrase doesn’t open this file, or the file is damaged.";

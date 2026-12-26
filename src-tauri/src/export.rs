@@ -20,7 +20,9 @@ use crate::crypto::{Cipher, Key};
 use crate::env_file::Entry;
 use crate::error::{Error, Result};
 
-const APP: &str = "Env Manager";
+const APP: &str = "Environment Manager";
+/// What version 0.1.0 wrote into its exports.
+const OLD_APP: &str = "Env Manager";
 const FORMAT: u32 = 1;
 const KDF: &str = "argon2id v19, 64 MiB, 3 passes, 1 lane";
 const CIPHER: &str = "xchacha20-poly1305; data = 1 version byte, 24 nonce bytes, ciphertext";
@@ -167,7 +169,7 @@ pub fn encrypt(json: &[u8], passphrase: &str) -> Result<Vec<u8>> {
 /// Whether an exported file needs its passphrase. Fails for any other kind of file.
 pub fn is_encrypted(file: &[u8]) -> Result<bool> {
     let header: Header = serde_json::from_slice(file).map_err(|_| Error::NotAnExport)?;
-    if header.app != APP || header.format != FORMAT {
+    if ![APP, OLD_APP].contains(&header.app.as_str()) || header.format != FORMAT {
         return Err(Error::NotAnExport);
     }
     Ok(header.encrypted)
@@ -276,6 +278,8 @@ mod tests {
         assert_eq!(*decrypt(&file, "correct horse").unwrap(), *json);
         let wrong = decrypt(&file, "correct hors");
         assert!(matches!(wrong, Err(Error::WrongPassphrase)));
+        let old = text.replacen(APP, OLD_APP, 1);
+        assert_eq!(*decrypt(old.as_bytes(), "correct horse").unwrap(), *json);
         assert!(matches!(
             encrypt(&json, "short"),
             Err(Error::ShortPassphrase)

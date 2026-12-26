@@ -1,8 +1,8 @@
-# Env Manager Desktop
+# Environment Manager Desktop
 
-Connects your editor to [Env Manager](https://github.com/bhagaskuro/env-manager), a free Mac app that keeps the `.env` files of all your projects in one encrypted place. No cloud, no account.
+Connects your editor to [Environment Manager](https://github.com/bhagaskuro/environment-manager), a free Mac app that keeps the `.env` files of all your projects in one encrypted place. No cloud, no account.
 
-**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/env-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app. For now both work on a Mac only. Windows and Linux are planned. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
+**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/environment-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app. For now both work on a Mac only. Windows and Linux are planned. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
 
 ## What it adds
 
@@ -15,4 +15,4 @@ The extension only tells the app which folders are open. It never reads your env
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](https://github.com/bhagaskuro/env-manager/blob/main/LICENSE): free for noncommercial use.
+[PolyForm Noncommercial 1.0.0](https://github.com/bhagaskuro/environment-manager/blob/main/LICENSE): free for noncommercial use.

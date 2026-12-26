@@ -162,9 +162,9 @@ export default function App() {
       const now = await api.setLoginItem(on);
       setLoginItem(now);
       answerLoginOffer();
-      if (now === "on") tell("Env Manager opens at login from now on, without its window.");
-      else if (on) tell("Switch on Env Manager in System Settings, under Login Items.");
-      else tell("Env Manager no longer opens at login.");
+      if (now === "on") tell("Environment Manager opens at login from now on, without its window.");
+      else if (on) tell("Switch on Environment Manager in System Settings, under Login Items.");
+      else tell("Environment Manager no longer opens at login.");
     });
   const include = (path: string) => run(() => api.includeFolder(path).then(refresh));
   const copy = (value: api.ValueRef) =>

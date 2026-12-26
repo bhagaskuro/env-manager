@@ -57,15 +57,15 @@ export default function ImportSheet({ file, onClose, onDone }: Props) {
           <>
             <fieldset>
               <legend>What to do with it</legend>
-              {option(false, "Add its projects to Env Manager", MERGING)}
+              {option(false, "Add its projects to Environment Manager", MERGING)}
               {option(true, "Save a readable copy", "Anyone who has that copy can read every value.")}
             </fieldset>
             <Passphrase value={passphrase} hint="The one used when exporting." onChange={setPassphrase} />
           </>
         ) : (
           <p>
-            Adds its projects to Env Manager. {MERGING} Anyone who has this file can read every value, so
-            delete it once you no longer need it.
+            Adds its projects to Environment Manager. {MERGING} Anyone who has this file can read every
+            value, so delete it once you no longer need it.
           </p>
         )}
         {failure && (

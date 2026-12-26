@@ -1,4 +1,4 @@
-# Rencana Env Manager
+# Rencana Environment Manager
 
 Aplikasi desktop gratis untuk Mac, Windows, dan Linux yang mengumpulkan file `.env` dari semua project ke satu tempat terenkripsi. Semuanya berjalan lokal: tanpa server, tanpa akun, tanpa telemetry.
 
@@ -115,7 +115,7 @@ Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan 
    Tambahan setelah dicoba: salin seluruh isi file, salinan env untuk production yang bisa diedit dan di-export, Touch ID yang muncul sendiri.
 3. **Restore dan ekstensi (selesai 25 Desember 2026).** Tawaran restore setelah clone, ekstensi untuk Antigravity, VS Code, dan Cursor, daftar project yang dikecualikan.
    Tambahan setelah diperiksa (26 Desember 2026): nyala saat login, import hasil export, hapus file dan project lama.
-4. **Rilis Mac.** Code signing dengan sertifikat Developer ID (build lokal sekarang memakai tanda tangan ad-hoc), notarization, file `.dmg`, ekstensi di Open VSX dan VS Code Marketplace.
+4. **Rilis Mac.** Code signing dengan sertifikat Developer ID (build lokal sekarang memakai tanda tangan ad-hoc), notarization, file `.dmg`, ekstensi di Open VSX dan VS Code Marketplace. Langkahnya ada di [RELEASE.md](RELEASE.md).
 5. **Windows.** Bagian khusus sistem dipisah sekali supaya ketiga sistem memakai inti yang sama, lalu padanan Windows di tabel atas dibuat. Setiap perubahan di-build dan dites di tiap sistem lewat GitHub Actions. Windows Hello dan installer dicoba di PC Windows sungguhan.
 6. **Linux.** Padanan Linux di tabel atas, dicoba di beberapa distro lewat mesin virtual.
 
@@ -125,6 +125,11 @@ Tahap 1 dianggap selesai kalau: clone atau buat project di folder kode lewat edi
 
 Sync cloud, fitur tim, plugin khusus JetBrains, dan perintah CLI.
 
-## Belum diputuskan
+## Nama
 
-- Nama final aplikasi. `env-manager` masih sementara.
+Sejak versi 0.1.1 aplikasinya bernama **Environment Manager** (sebelumnya Env Manager). Ekstensinya **Environment Manager Desktop**, karena "Environment Manager" sudah dipakai ekstensi lain di VS Code Marketplace.
+
+Nama lama masih dipakai di dalam, dan dua ini tidak boleh diganti:
+
+- `com.bhagaskuro.envmanager`: tempat data dan kunci enkripsi user. Kalau berubah, aplikasi tidak menemukan data yang sudah tersimpan.
+- `env-manager-desktop`: ID ekstensi di Open VSX. Kalau berubah, dianggap ekstensi baru.

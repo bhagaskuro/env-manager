@@ -7,7 +7,7 @@ import * as vscode from "vscode";
 import { connect, question, type Access, type Connection, type Message, type Offer } from "./connection";
 
 const APP = "com.bhagaskuro.envmanager";
-const DOWNLOAD = "https://github.com/bhagaskuro/env-manager/releases";
+const DOWNLOAD = "https://github.com/bhagaskuro/environment-manager/releases";
 const RETRY = 10_000;
 const TOKEN = "token";
 const DECLINED = "declined";
@@ -18,7 +18,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const token = await loadToken(context.secrets);
   const path = socketPath(context);
   const status = vscode.window.createStatusBarItem("envManager.status", vscode.StatusBarAlignment.Right);
-  status.name = "Env Manager";
+  status.name = "Environment Manager";
   status.command = "envManager.open";
 
   let connection: Connection | null = null;
@@ -27,12 +27,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
   const showAccess = (access: Access | null) => {
     if (access === "allowed") {
-      status.text = "Env Manager connected";
+      status.text = "Environment Manager connected";
       status.tooltip = "Env files of the projects in this window are saved. Click to open the app.";
       status.show();
     } else if (access === "waiting") {
-      status.text = "$(warning) Allow in Env Manager";
-      status.tooltip = "Env Manager doesn’t save from this editor yet. Click to open the app and allow it.";
+      status.text = "$(warning) Allow in Environment Manager";
+      status.tooltip = "Environment Manager doesn’t save from this editor yet. Click to open the app and allow it.";
       status.show();
     } else {
       status.hide();
@@ -56,7 +56,7 @@ export async function activate(context: vscode.ExtensionContext) {
     asking.delete(id);
     if (answer === yes) {
       if (connection) connection.send({ type: "restore", folder: offer.folder });
-      else void vscode.window.showErrorMessage("Nothing was restored. Open Env Manager and try again.");
+      else void vscode.window.showErrorMessage("Nothing was restored. Open Environment Manager and try again.");
     } else await context.workspaceState.update(DECLINED, [...declined, id].slice(-20));
   };
 
@@ -101,11 +101,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
 function openApp() {
   if (process.platform !== "darwin") {
-    return void vscode.window.showInformationMessage("Env Manager is only available for Mac.");
+    return void vscode.window.showInformationMessage("Environment Manager is only available for Mac.");
   }
   execFile("/usr/bin/open", ["-b", APP], async (error) => {
     if (!error) return;
-    const answer = await vscode.window.showErrorMessage("Env Manager isn’t installed on this Mac.", "Get the App");
+    const answer = await vscode.window.showErrorMessage("Environment Manager isn’t installed on this Mac.", "Get the App");
     if (answer) await vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD));
   });
 }

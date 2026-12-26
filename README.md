@@ -1,10 +1,10 @@
-# Env Manager
+# Environment Manager
 
 A desktop app for Mac, Windows and Linux that collects the `.env` files from all your projects in one encrypted place. No cloud, no account, no telemetry, and it works offline.
 
 | System | Status |
 | --- | --- |
-| Mac | Works, built from source. A signed download is next |
+| Mac | Works. [Download it](https://github.com/bhagaskuro/environment-manager/releases), not notarized by Apple |
 | Windows | Planned. It doesn't run there yet |
 | Linux | Planned, after Windows. It doesn't run there yet |
 
@@ -12,7 +12,17 @@ All three share this repository. What follows describes the Mac version.
 
 Pick the folder where you keep your code. Every project in it shows up with its env files and its GitHub or GitLab address. New clones, new projects and edits are picked up within a second or so, whichever editor you use. If you delete a project or its `.env`, the last saved values stay in the app.
 
-> Early development. There is no signed download yet, and the editor extension isn't in any marketplace: the app installs it for you. See the [plan](docs/PLAN.md) (in Indonesian), also for what Windows and Linux still need.
+> Early development. The app installs its editor extension for you. It is also on [Open VSX](https://open-vsx.org/extension/bhagaskuro/env-manager-desktop). See the [plan](docs/PLAN.md) (in Indonesian), also for what Windows and Linux still need.
+
+## Install it on a Mac
+
+You need macOS 14.5 or later. The same download works on Apple silicon and Intel.
+
+1. Download the `.dmg` from [Releases](https://github.com/bhagaskuro/environment-manager/releases), open it, and drag Environment Manager to Applications.
+2. Open Environment Manager. macOS refuses the first time, because Apple hasn't checked this app. That takes a paid developer membership, which this free project doesn't have.
+3. If you trust this repository, open System Settings → Privacy & Security, scroll down to Security and choose *Open Anyway*. The button is there for about an hour after step 2. [Apple's explanation](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)
+
+After an update you need to do this again, and macOS asks whether the new version may read its key in your Keychain. You can also [build it yourself](#run-it-from-source).
 
 ## What it does
 
@@ -67,6 +77,7 @@ Both commands also package the extension, because the app carries it along. Befo
 | `npm test` | Tests for the interface and the extension |
 | `cargo test` in `src-tauri` | Tests for the parser, encryption, database, lock, export, import, folder watching, restore and editor permissions |
 | `cargo test keychain -- --ignored` in `src-tauri` | Keychain test. Adds a temporary item and removes it |
+| `npm run release -- --local` | Runs all tests and builds a `.dmg` for this Mac. [How to release](docs/RELEASE.md) (in Indonesian) |
 
 Development builds started with `ENV_MANAGER_TEST=1` skip Touch ID, use a separate clipboard and only pretend to change the login item, for automated checks. `ENV_MANAGER_DATA_DIR` moves their data somewhere else. Release builds have neither switch. To point the extension at such a build, start the editor with `ENV_MANAGER_SOCKET` set to the `editor.sock` in that folder and `--extensionDevelopmentPath` set to `extension`.
 
@@ -74,4 +85,4 @@ macOS refuses notifications from apps in a temporary folder or without a signatu
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share Env Manager for any noncommercial purpose. Selling it, or using it commercially in another way, isn't allowed.
+[PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share Environment Manager for any noncommercial purpose. Selling it, or using it commercially in another way, isn't allowed.

@@ -34,7 +34,7 @@ pub fn is_test() -> bool {
     cfg!(debug_assertions) && std::env::var_os("ENV_MANAGER_TEST").is_some()
 }
 
-/// Asks for Touch ID or the Mac password. `reason` completes “Env Manager is trying to …”.
+/// Asks for Touch ID or the Mac password. `reason` completes “Environment Manager is trying to …”.
 /// Returns false when the person cancels.
 pub fn confirm_identity(reason: &str) -> Result<bool> {
     if is_test() {

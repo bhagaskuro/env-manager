@@ -61,8 +61,8 @@ export default function EditorsSheet({ revision, onClose, onDone }: Props) {
     <Sheet title="Which editors may connect?" onClose={onClose}>
       <form onSubmit={submit}>
         <p>
-          A small extension tells Env Manager which projects you open, and can put a saved .env back after
-          a clone. Everything stays on this Mac.
+          A small extension tells Environment Manager which projects you open, and can put a saved .env
+          back after a clone. Everything stays on this Mac.
         </p>
         <fieldset disabled={busy}>
           <legend>Editors on this Mac</legend>

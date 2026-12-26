@@ -17,7 +17,7 @@ pub enum Error {
     FolderTooBroad,
     #[error("That project or key is no longer saved.")]
     NotFound,
-    #[error("Env Manager is locked.")]
+    #[error("Environment Manager is locked.")]
     Locked,
     /// The vault didn't open when the app started. Holds the reason.
     #[error("{0}")]
@@ -35,7 +35,7 @@ pub enum Error {
     #[error("There is already a {0} here. Choose another name.")]
     CopyExists(String),
     #[error(
-        "Env Manager still reads this folder, so it would come right back. Exclude it instead."
+        "Environment Manager still reads this folder, so it would come right back. Exclude it instead."
     )]
     StillWatched,
     #[error("macOS didn’t change what opens at login: {0}")]
@@ -50,7 +50,7 @@ pub enum Error {
     ShortPassphrase,
     #[error("That passphrase doesn’t open this file, or the file is damaged.")]
     WrongPassphrase,
-    #[error("That file isn’t an Env Manager export, or it is damaged.")]
+    #[error("That file isn’t an Environment Manager export, or it is damaged.")]
     NotAnExport,
     #[error("The database couldn’t be read: {0}")]
     Database(#[from] rusqlite::Error),

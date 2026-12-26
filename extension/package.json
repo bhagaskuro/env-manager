@@ -1,16 +1,16 @@
 {
   "name": "env-manager-desktop",
-  "displayName": "Env Manager Desktop",
-  "description": "Saves the .env files of projects you open in the free Env Manager app on your Mac, and offers to restore them after a clone. No cloud, no account.",
-  "version": "0.1.0",
+  "displayName": "Environment Manager Desktop",
+  "description": "Saves the .env files of projects you open in the free Environment Manager app on your Mac, and offers to restore them after a clone. No cloud, no account.",
+  "version": "0.1.1",
   "publisher": "bhagaskuro",
   "license": "PolyForm-Noncommercial-1.0.0",
   "icon": "icon.png",
-  "homepage": "https://github.com/bhagaskuro/env-manager#readme",
-  "bugs": "https://github.com/bhagaskuro/env-manager/issues",
+  "homepage": "https://github.com/bhagaskuro/environment-manager#readme",
+  "bugs": "https://github.com/bhagaskuro/environment-manager/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bhagaskuro/env-manager",
+    "url": "https://github.com/bhagaskuro/environment-manager",
     "directory": "extension"
   },
   "categories": [
@@ -44,7 +44,7 @@
       {
         "command": "envManager.open",
         "title": "Open App",
-        "category": "Env Manager"
+        "category": "Environment Manager"
       }
     ]
   }
