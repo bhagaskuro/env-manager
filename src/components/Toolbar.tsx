@@ -1,31 +1,52 @@
-import { Ellipsis, EyeOff, FileLock, FolderMinus, Lock, Plug, Share } from "lucide-react";
-import type { Summary } from "../api";
+import {
+  Check,
+  Ellipsis,
+  EyeOff,
+  FileInput,
+  FolderMinus,
+  Lock,
+  Plug,
+  Power,
+  Share,
+  Trash2,
+} from "lucide-react";
+import type { LoginItem, Summary } from "../api";
 import { usePopover } from "../usePopover";
 
 interface Props {
   /** The project that is open, if any. */
   project: Summary | null;
+  /** False when nothing is saved, so there is nothing to export or to lock. */
+  hasProjects: boolean;
+  loginItem: LoginItem | null;
   onExport: () => void;
-  onOpenExport: () => void;
+  onImport: () => void;
   onEditors: () => void;
   onExclude: () => void;
+  onDelete: () => void;
   onExcluded: () => void;
+  onLoginItem: (on: boolean) => void;
   onLock: () => void;
 }
 
 export default function Toolbar(props: Props) {
-  const { project, onExport, onOpenExport, onEditors, onExclude, onExcluded, onLock } = props;
+  const { project, hasProjects, loginItem, onExport, onImport, onEditors } = props;
+  const { onExclude, onDelete, onExcluded, onLoginItem, onLock } = props;
   const { open, setOpen, root, toggle } = usePopover();
   const choose = (action: () => void) => () => {
     setOpen(false);
     action();
   };
+  const canExclude = project?.onDisk && !project.excluded;
+  const canDelete = project && !project.watched;
   return (
     <>
-      <button className="button" onClick={onExport}>
-        <Share />
-        Export
-      </button>
+      {hasProjects && (
+        <button className="button" onClick={onExport}>
+          <Share />
+          Export
+        </button>
+      )}
       <div className="more" ref={root}>
         <button
           ref={toggle}
@@ -40,15 +61,19 @@ export default function Toolbar(props: Props) {
         </button>
         {open && (
           <div className="popover actions" id="more-actions">
-            {project && !project.excluded && (
-              <>
-                <button onClick={choose(onExclude)}>
-                  <EyeOff />
-                  Exclude This Project…
-                </button>
-                <hr />
-              </>
+            {canExclude && (
+              <button onClick={choose(onExclude)}>
+                <EyeOff />
+                Exclude This Project…
+              </button>
             )}
+            {canDelete && (
+              <button onClick={choose(onDelete)}>
+                <Trash2 />
+                Delete This Project…
+              </button>
+            )}
+            {(canExclude || canDelete) && <hr />}
             <button onClick={choose(onEditors)}>
               <Plug />
               Connect Editors…
@@ -57,15 +82,29 @@ export default function Toolbar(props: Props) {
               <FolderMinus />
               Excluded Folders…
             </button>
-            <button onClick={choose(onOpenExport)}>
-              <FileLock />
-              Open Encrypted Export…
+            <button onClick={choose(onImport)}>
+              <FileInput />
+              Import…
             </button>
-            <hr />
-            <button onClick={choose(onLock)}>
-              <Lock />
-              Lock Now
-            </button>
+            {loginItem && loginItem !== "unavailable" && (
+              <button
+                aria-pressed={loginItem === "on"}
+                onClick={choose(() => onLoginItem(loginItem !== "on"))}
+              >
+                <Power />
+                Open at Login
+                {loginItem === "on" && <Check className="lucide mark" />}
+              </button>
+            )}
+            {hasProjects && (
+              <>
+                <hr />
+                <button onClick={choose(onLock)}>
+                  <Lock />
+                  Lock Now
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

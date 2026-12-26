@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, CopyPlus, Download, Pencil, Trash2 } from "lucide-react";
 import * as api from "../api";
+import { drafts, type Draft } from "../drafts";
 import KeyRow from "./KeyRow";
 
 interface Props {
@@ -19,39 +20,31 @@ interface Props {
   onDelete: () => void;
 }
 
-interface Draft {
-  before: string;
-  text: string;
-}
-
-/** Unsaved edits. Kept out here, so locking or a look at another file doesn’t lose them. */
-const drafts = new Map<string, Draft>();
-const draftKey = (id: number, path: string) => `${id}\n${path}`;
-
-export function hasUnsavedEdits(id: number, path: string) {
-  const draft = drafts.get(draftKey(id, path));
-  return draft !== undefined && draft.text !== draft.before;
-}
-/** Forgets the edits of one file, or of the whole project. */
-export function dropDrafts(id: number, path?: string) {
-  for (const key of drafts.keys()) {
-    if (path === undefined ? key.startsWith(draftKey(id, "")) : key === draftKey(id, path)) {
-      drafts.delete(key);
-    }
-  }
-}
-
 export default function EnvFileCard(props: Props) {
   const { project, file, revision, isFound, run, onChanged, onTell } = props;
   const { onCopy, onCopyFile, onAllowEmpty, onDuplicate, onDelete } = props;
-  const id = draftKey(project.id, file.path);
-  const [draft, setDraft] = useState(() => drafts.get(id) ?? null);
+  const [draft, setDraft] = useState(() => drafts.get(project.id, file.path) ?? null);
+  /** Nothing is left of it in the project's folder, so only this app still has it. */
+  const isGone = !file.keySource && (!file.present || !project.onDisk);
 
   const change = (next: Draft | null) => {
-    if (next) drafts.set(id, next);
-    else drafts.delete(id);
+    drafts.set(project.id, file.path, next);
     setDraft(next);
   };
+
+  // Goes on with edits from before the app was closed.
+  useEffect(() => {
+    if (!file.unsaved || drafts.get(project.id, file.path) !== undefined) return;
+    let current = true;
+    run(async () => {
+      const kept = await drafts.load(project.id, file.path);
+      if (current) setDraft(kept);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
   const edit = () =>
     run(async () => {
       const text = await api.revealFile(project.id, file.path);
@@ -117,7 +110,7 @@ export default function EnvFileCard(props: Props) {
     <section className="card" aria-label={file.path}>
       <header>
         {title}
-        {file.copy && (
+        {isGone && (
           <button
             className="icon-button"
             aria-label={`Delete ${file.path}`}

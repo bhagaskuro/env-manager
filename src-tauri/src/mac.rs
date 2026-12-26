@@ -1,11 +1,12 @@
-//! The parts of macOS that Tauri doesn't cover: Touch ID, screen locking, a private clipboard, and
-//! who is at the other end of a socket.
+//! The parts of macOS that Tauri doesn't cover: Touch ID, screen locking, opening at login, a
+//! private clipboard, and who is at the other end of a socket.
 
 use std::ffi::c_void;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
@@ -15,16 +16,19 @@ use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_app_kit::{NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString};
 use objc2_foundation::{
-    NSActivityOptions, NSDate, NSDateFormatter, NSDateFormatterStyle,
-    NSDistributedNotificationCenter, NSError, NSLocale, NSNotification, NSProcessInfo, NSString,
-    NSUserDefaults, ns_string,
+    NSActivityOptions, NSAppleEventManager, NSBundle, NSDate, NSDateFormatter,
+    NSDateFormatterStyle, NSDistributedNotificationCenter, NSError, NSLocale, NSNotification,
+    NSProcessInfo, NSString, NSUserDefaults, ns_string,
 };
 use objc2_local_authentication::{LAContext, LAPolicy};
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use serde::Serialize;
 
 use crate::error::{Error, Result};
 
-/// Debug builds started with `ENV_MANAGER_TEST` skip Touch ID, leave the real clipboard alone and
-/// listen for a screen lock signal of their own. They also print their notifications.
+/// Debug builds started with `ENV_MANAGER_TEST` skip Touch ID, leave the real clipboard and the
+/// login items alone, and listen for a screen lock signal of their own. They also print their
+/// notifications.
 /// Release builds don't contain this.
 pub fn is_test() -> bool {
     cfg!(debug_assertions) && std::env::var_os("ENV_MANAGER_TEST").is_some()
@@ -79,6 +83,75 @@ pub fn on_screen_lock(callback: impl Fn() + 'static) {
         center.addObserverForName_object_queue_usingBlock(Some(&name), None, None, &block)
     };
     std::mem::forget(observer);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginItem {
+    On,
+    Off,
+    /// Switched off in System Settings, and only switched on again there.
+    Blocked,
+    /// This isn't an app that macOS could open, but a program on its own.
+    Unavailable,
+}
+
+/// Stands in for the real login item during tests.
+static TEST_LOGIN_ITEM: AtomicBool = AtomicBool::new(false);
+
+/// Whether macOS opens this app when the user logs in.
+pub fn login_item() -> LoginItem {
+    if is_test() {
+        return match TEST_LOGIN_ITEM.load(SeqCst) {
+            true => LoginItem::On,
+            false => LoginItem::Off,
+        };
+    }
+    if NSBundle::mainBundle().bundleIdentifier().is_none() {
+        return LoginItem::Unavailable;
+    }
+    match unsafe { SMAppService::mainAppService().status() } {
+        SMAppServiceStatus::Enabled => LoginItem::On,
+        SMAppServiceStatus::RequiresApproval => LoginItem::Blocked,
+        // An app that never asked before is “not found”.
+        _ => LoginItem::Off,
+    }
+}
+
+/// Returns what it is afterwards. If only the user can switch it on, this opens System Settings.
+pub fn set_login_item(on: bool) -> Result<LoginItem> {
+    if is_test() {
+        TEST_LOGIN_ITEM.store(on, SeqCst);
+        return Ok(login_item());
+    }
+    let service = unsafe { SMAppService::mainAppService() };
+    let done = match on {
+        true => unsafe { service.registerAndReturnError() },
+        false => unsafe { service.unregisterAndReturnError() },
+    };
+    let now = login_item();
+    if on && now == LoginItem::Blocked {
+        unsafe { SMAppService::openSystemSettingsLoginItems() };
+        return Ok(now);
+    }
+    if (now == LoginItem::On) != on
+        && let Err(error) = done
+    {
+        return Err(Error::LoginItem(error.localizedDescription().to_string()));
+    }
+    Ok(now)
+}
+
+/// Whether macOS opened the app at login, instead of a person. Only known while the app starts.
+pub fn opened_at_login() -> bool {
+    const OPEN: u32 = u32::from_be_bytes(*b"oapp");
+    const DETAILS: u32 = u32::from_be_bytes(*b"prdt");
+    const AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
+    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    event.is_some_and(|event| {
+        let details = event.paramDescriptorForKeyword(DETAILS);
+        event.eventID() == OPEN && details.is_some_and(|d| d.enumCodeValue() == AS_LOGIN_ITEM)
+    })
 }
 
 /// Turns off curly quotes, long dashes and corrections while typing. They would break an env file.

@@ -248,6 +248,34 @@ svg.lucide {
   font-variant-numeric: tabular-nums;
 }
 
+.offer {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.offer strong {
+  font-weight: 600;
+}
+.offer p {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-2);
+}
+.offer div {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.offer .button {
+  flex: 1;
+  height: 24px;
+  padding: 0;
+}
+.offer + .watched {
+  margin-top: 8px;
+}
+
 /* Watched folders */
 .watched {
   position: relative;
@@ -482,6 +510,9 @@ svg.lucide {
   padding: 0 10px 0 8px;
   border-radius: 7px;
 }
+.actions .mark {
+  margin-left: auto;
+}
 .actions hr {
   height: 1px;
   margin: 5px 8px;
@@ -545,20 +576,25 @@ svg.lucide {
 }
 .notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 10px 14px;
   margin-bottom: 14px;
   padding: 11px 14px;
   border-radius: 10px;
   background: var(--warn-bg);
 }
 .notice > div {
-  flex: 1;
+  /* In a narrow window the buttons go below the text. */
+  flex: 1 1 240px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .notice .button {
   flex: none;
+}
+.notice .button + .button {
+  margin-left: -6px;
 }
 .notice strong {
   font-weight: 600;

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, ExternalLink, FolderInput, FolderOpen } from "lucide-react";
 import * as api from "../api";
-import { count, foundKeys, longDate, monogram } from "../format";
-import DeleteCopySheet from "./DeleteCopySheet";
+import { drafts } from "../drafts";
+import { count, foundKeys, list, longDate, monogram } from "../format";
+import DeleteSheet from "./DeleteSheet";
 import DuplicateSheet from "./DuplicateSheet";
-import EnvFileCard, { dropDrafts, hasUnsavedEdits } from "./EnvFileCard";
+import EnvFileCard from "./EnvFileCard";
 import HistorySheet from "./HistorySheet";
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
   onExcluded: () => void;
 }
 
-type SheetName = "history" | "duplicate" | "delete";
+type OpenSheet = { name: "history" | "duplicate"; file: api.EnvFile } | { name: "delete"; files: string[] };
 
 export default function ProjectDetail(props: Props) {
   const { id, revision, words, run, onChanged, onTell } = props;
@@ -30,7 +31,7 @@ export default function ProjectDetail(props: Props) {
   const [project, setProject] = useState<api.Detail | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [path, setPath] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<{ name: SheetName; file: api.EnvFile } | null>(null);
+  const [sheet, setSheet] = useState<OpenSheet | null>(null);
 
   useEffect(() => setPath(null), [words]);
 
@@ -83,7 +84,7 @@ export default function ProjectDetail(props: Props) {
         <div className="tabs" role="group" aria-label="Env files">
           {project.files.map((f) => (
             <button key={f.path} aria-pressed={f === file} onClick={() => setPath(f.path)}>
-              {f.path} <span>{hasUnsavedEdits(id, f.path) ? "Unsaved" : f.keys.length}</span>
+              {f.path} <span>{drafts.isUnsaved(id, f) ? "Unsaved" : f.keys.length}</span>
             </button>
           ))}
         </div>
@@ -105,7 +106,11 @@ export default function ProjectDetail(props: Props) {
         </div>
       )}
       {project.restore && (
-        <RestoreNotice restore={project.restore} onRestore={() => onRestore(project.id)} />
+        <RestoreNotice
+          restore={project.restore}
+          onRestore={() => onRestore(project.id)}
+          onDelete={(files) => setSheet({ name: "delete", files })}
+        />
       )}
       {file && !project.excluded && <FileNotice project={project} file={file} />}
 
@@ -123,7 +128,7 @@ export default function ProjectDetail(props: Props) {
           onCopyFile={onCopyFile}
           onAllowEmpty={onAllowEmpty}
           onDuplicate={() => setSheet({ name: "duplicate", file })}
-          onDelete={() => setSheet({ name: "delete", file })}
+          onDelete={() => setSheet({ name: "delete", files: [file.path] })}
         />
       )}
 
@@ -199,22 +204,32 @@ export default function ProjectDetail(props: Props) {
         />
       )}
       {sheet?.name === "delete" && (
-        <DeleteCopySheet
-          id={project.id}
-          file={sheet.file.path}
+        <DeleteSheet
+          title={`Delete ${sheet.files.length > 1 ? "these env files" : sheet.files[0]}?`}
           onClose={closeSheet}
-          onDone={() => {
-            dropDrafts(project.id, sheet.file.path);
+          onDelete={async () => {
+            await api.deleteFiles(project.id, sheet.files);
+            drafts.forget(project.id, sheet.files);
             setPath(null);
-            void onChanged(`Deleted ${sheet.file.path}`);
+            void onChanged(`Deleted ${list(sheet.files)}`);
           }}
-        />
+        >
+          {project.files.some((f) => f.copy && sheet.files.includes(f.path))
+            ? "Its values and history are saved only in Env Manager, so this can’t be undone. The env files in the project folder aren’t touched."
+            : `${list(sheet.files)} ${sheet.files.length > 1 ? "aren’t" : "isn’t"} in the project folder any more. This deletes the saved values with their history, and can’t be undone.`}
+        </DeleteSheet>
       )}
     </div>
   );
 }
 
-function RestoreNotice({ restore, onRestore }: { restore: api.Restorable; onRestore: () => void }) {
+interface RestoreProps {
+  restore: api.Restorable;
+  onRestore: () => void;
+  onDelete: (files: string[]) => void;
+}
+
+function RestoreNotice({ restore, onRestore, onDelete }: RestoreProps) {
   const { files, values, updatedAt, from } = restore;
   const one = files.length === 1;
   const what = one ? files[0] : `${files.length} env files`;
@@ -229,6 +244,12 @@ function RestoreNotice({ restore, onRestore }: { restore: api.Restorable; onRest
             : `${one ? "It’s" : "They’re"} saved here with ${saved}`}
         </p>
       </div>
+      {/* Files from another clone are that project's to delete. */}
+      {!from && (
+        <button className="button" title={files.join(", ")} onClick={() => onDelete(files)}>
+          Delete…
+        </button>
+      )}
       <button className="button primary" title={files.join(", ")} onClick={onRestore}>
         <FolderInput />
         Write to Folder

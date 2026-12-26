@@ -17,6 +17,8 @@ pub struct StoredFile {
     pub earlier_versions: i64,
     /// Made in this app, see `copies`.
     pub copy: bool,
+    /// A copy with edits that were never saved.
+    pub unsaved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -54,6 +56,8 @@ pub struct FileView {
     pub earlier_versions: i64,
     /// Made in this app, so it can be edited here and isn't expected in the folder.
     pub copy: bool,
+    /// A copy with edits that were never saved.
+    pub unsaved: bool,
     pub keys: Vec<KeyView>,
 }
 
@@ -97,6 +101,7 @@ fn build_copy(file: &StoredFile) -> FileView {
         key_source: None,
         earlier_versions: file.earlier_versions,
         copy: true,
+        unsaved: file.unsaved,
         keys: keys.collect(),
     }
 }
@@ -140,6 +145,7 @@ fn build_dir(dir: &str, files: &[&StoredFile], allowed: &AllowedEmpty) -> Vec<Fi
             key_source: templates.first().map(|f| f.rel_path.clone()),
             earlier_versions: 0,
             copy: false,
+            unsaved: false,
             keys: keys.collect(),
         }];
     }
@@ -185,6 +191,7 @@ fn build_dir(dir: &str, files: &[&StoredFile], allowed: &AllowedEmpty) -> Vec<Fi
             key_source: None,
             earlier_versions: file.earlier_versions,
             copy: false,
+            unsaved: false,
             keys,
         });
     }
@@ -218,6 +225,7 @@ mod tests {
             updated_at: 0,
             earlier_versions: 0,
             copy: false,
+            unsaved: false,
         }
     }
     fn states(view: &FileView) -> Vec<(&str, KeyState)> {

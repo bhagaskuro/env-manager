@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -16,8 +17,9 @@ use crate::engine::{Engine, now_ms};
 use crate::error::{Error, Result};
 use crate::export::{self, ExportFile, ExportProject};
 use crate::history::HistoryEntry;
+use crate::import::Imported;
 use crate::lock::Lock;
-use crate::mac;
+use crate::mac::{self, LoginItem};
 use crate::notifications;
 use crate::restore::Offer;
 use crate::socket::Sessions;
@@ -31,6 +33,8 @@ pub struct Vault {
     /// Holds the reason instead when the vault can't be opened, so the window can show it.
     engine: std::result::Result<Engine, String>,
     lock: Lock,
+    /// The export that was chosen last, in the system dialog.
+    export: Mutex<Option<PathBuf>>,
 }
 
 impl Vault {
@@ -41,6 +45,7 @@ impl Vault {
         Vault {
             engine: engine.map_err(|e| e.to_string()),
             lock: Lock::new(locked, now_ms()),
+            export: Mutex::default(),
         }
     }
 
@@ -57,6 +62,21 @@ impl Vault {
             return Err(Error::Locked);
         }
         Ok(engine)
+    }
+
+    fn export(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.export.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The export that was chosen, decrypted if it has to be.
+    fn read_export(&self, passphrase: Option<String>) -> Result<Zeroizing<Vec<u8>>> {
+        let passphrase = Zeroizing::new(passphrase.unwrap_or_default());
+        let path = self.export().clone().ok_or(Error::NotAnExport)?;
+        let file = Zeroizing::new(std::fs::read(path)?);
+        match export::is_encrypted(&file)? {
+            true => export::decrypt(&file, &passphrase),
+            false => Ok(file),
+        }
     }
 }
 
@@ -111,6 +131,7 @@ struct Summary {
     updated_at: i64,
     on_disk: bool,
     excluded: bool,
+    watched: bool,
     missing: usize,
     /// Key names, for searching.
     keys: Vec<String>,
@@ -181,6 +202,7 @@ impl Summary {
             updated_at: project.updated_at,
             on_disk: project.on_disk,
             excluded: project.excluded,
+            watched: project.watched,
             missing: missing_count(&project.files),
             keys,
         }
@@ -201,9 +223,14 @@ fn shorten(path: &Path) -> String {
     }
 }
 
-/// Returns whether this opened the app. Nothing happens when the person cancels.
+/// Returns whether this opened the app. Nothing happens when the person cancels, or while the
+/// window is hidden: after opening at login, nobody is there who asked for anything.
 #[tauri::command(async)]
-pub fn unlock(vault: State<Vault>) -> Result<bool> {
+pub fn unlock(app: AppHandle, vault: State<Vault>) -> Result<bool> {
+    let window = app.get_webview_window("main");
+    if !window.is_some_and(|w| w.is_visible().unwrap_or(true)) {
+        return Ok(false);
+    }
     let Ok(_asking) = vault.lock.asking.try_lock() else {
         return Ok(false);
     };
@@ -227,6 +254,12 @@ pub fn note_activity(vault: State<Vault>) {
 /// Nothing while locked.
 #[tauri::command(async)]
 pub fn overview(vault: State<Vault>, sessions: State<Sessions>) -> Result<Option<Overview>> {
+    list_projects(&vault, &sessions)
+}
+
+pub fn list_projects(vault: &Vault, sessions: &Sessions) -> Result<Option<Overview>> {
+    // Before the store, see `Sessions::all`.
+    let connected = sessions.connected();
     let store = match vault.unlocked() {
         Err(Error::Locked) => return Ok(None),
         engine => engine?.store(),
@@ -252,7 +285,7 @@ pub fn overview(vault: State<Vault>, sessions: State<Sessions>) -> Result<Option
         folders: chosen.into_iter().map(|f| folder(f.path)).collect(),
         outside: outside.iter().filter(|f| is_project(&f.path)).count(),
         excluded: store.excluded()?.into_iter().map(folder).collect(),
-        connected_editors: names(sessions.connected()),
+        connected_editors: names(connected),
         waiting_editors: names(waiting.into_iter().map(|(app, _)| app).collect()),
         projects: projects.iter().map(Summary::new).collect(),
     }))
@@ -382,6 +415,7 @@ fn collect(store: &Store, id: Option<i64>) -> Result<(String, Zeroizing<Vec<u8>>
                     updated_at: export::date(file.updated_at),
                     copy: file.copy,
                     values: file.entries(),
+                    text: Some(file.text().to_string()),
                 })
                 .collect(),
         });
@@ -409,9 +443,29 @@ pub fn save_copy(vault: State<Vault>, id: i64, file: &str, text: String) -> Resu
     store.save_copy(id, file, &text, now_ms())
 }
 
+/// Edits that weren't saved before the app was closed.
 #[tauri::command(async)]
-pub fn delete_copy(vault: State<Vault>, id: i64, file: &str) -> Result<()> {
-    vault.unlocked()?.store().delete_copy(id, file)
+pub fn reveal_draft(vault: State<Vault>, id: i64, file: &str) -> Result<Option<String>> {
+    let draft = vault.unlocked()?.store().draft(id, file)?;
+    Ok(draft.map(|text| text.to_string()))
+}
+
+/// Also works while locked, so the last edits before that aren't lost. It gives nothing out.
+#[tauri::command(async)]
+pub fn save_draft(vault: State<Vault>, id: i64, file: &str, text: Option<String>) -> Result<()> {
+    let text = text.map(Zeroizing::new);
+    let text = text.as_ref().map(|text| text.as_str());
+    vault.engine()?.store().save_draft(id, file, text)
+}
+
+#[tauri::command(async)]
+pub fn delete_files(vault: State<Vault>, id: i64, files: Vec<String>) -> Result<()> {
+    vault.unlocked()?.store().delete_files(id, &files)
+}
+
+#[tauri::command(async)]
+pub fn delete_project(vault: State<Vault>, id: i64) -> Result<()> {
+    vault.unlocked()?.forget(id)
 }
 
 /// Saves one env file as it is, for tools that take one. Returns where it went, or nothing after a
@@ -442,21 +496,46 @@ fn file_name(folder: &Path, file: &str) -> String {
     format!("{}.env", parts.join("-"))
 }
 
-/// Turns an encrypted export back into readable JSON.
+#[derive(Serialize)]
+pub struct PickedExport {
+    name: String,
+    encrypted: bool,
+}
+
+/// Lets the user choose an exported file. The commands after this one work with that file.
 #[tauri::command(async)]
-pub fn decrypt_export(
-    app: AppHandle,
-    vault: State<Vault>,
-    passphrase: String,
-) -> Result<Option<String>> {
-    let passphrase = Zeroizing::new(passphrase);
+pub fn pick_export(app: AppHandle, vault: State<Vault>) -> Result<Option<PickedExport>> {
     vault.unlocked()?;
     let dialog = app.dialog().file().add_filter("JSON", &["json"]);
     let Some(picked) = dialog.blocking_pick_file() else {
         return Ok(None);
     };
+    vault.lock.used(now_ms());
     let path = local_path(picked)?;
-    let json = export::decrypt(&std::fs::read(&path)?, &passphrase)?;
+    let encrypted = export::is_encrypted(&std::fs::read(&path)?)?;
+    let name = project_name(&path);
+    *vault.export() = Some(path);
+    Ok(Some(PickedExport { name, encrypted }))
+}
+
+/// Adds what is in the chosen export to this app. Nothing is written to any project's folder.
+#[tauri::command(async)]
+pub fn import_export(vault: State<Vault>, passphrase: Option<String>) -> Result<Imported> {
+    let engine = vault.unlocked()?;
+    let json = vault.read_export(passphrase)?;
+    engine.import(&export::read(&json)?)
+}
+
+/// Turns the chosen export back into readable JSON.
+#[tauri::command(async)]
+pub fn decrypt_export(
+    app: AppHandle,
+    vault: State<Vault>,
+    passphrase: Option<String>,
+) -> Result<Option<String>> {
+    vault.unlocked()?;
+    let json = vault.read_export(passphrase)?;
+    let path = vault.export().clone().unwrap_or_default();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     save(&app, &vault, &format!("{stem}-readable.json"), &json)
 }
@@ -558,6 +637,16 @@ pub fn exclude_folder(app: AppHandle, vault: State<Vault>) -> Result<()> {
 #[tauri::command(async)]
 pub fn include_folder(vault: State<Vault>, path: PathBuf) -> Result<()> {
     vault.unlocked()?.include(&path)
+}
+
+#[tauri::command(async)]
+pub fn login_item() -> LoginItem {
+    mac::login_item()
+}
+
+#[tauri::command(async)]
+pub fn set_login_item(on: bool) -> Result<LoginItem> {
+    mac::set_login_item(on)
 }
 
 /// Editors on this Mac, and any other that has asked to connect.
@@ -715,6 +804,24 @@ mod tests {
         assert_eq!(projects[0]["files"].as_array().unwrap().len(), 1);
         let values = serde_json::json!({ "B_TOKEN": "s3cret", "A_EMPTY": "" });
         assert_eq!(projects[0]["files"][0]["values"], values);
+        drop(store);
+
+        // An app without any data takes it all over, and finds nothing new the second time.
+        let empty = Engine::open(&dir.path().join("new-mac"), Box::new(|_| {})).unwrap();
+        let new = Vault::new(Ok(empty));
+        *new.export() = Some(path);
+        let wrong = new.read_export(Some("another phrase".into()));
+        assert!(matches!(wrong, Err(Error::WrongPassphrase)));
+        let engine = new.unlocked().unwrap();
+        for files in [1, 0] {
+            let json = new.read_export(Some("sample phrase".into())).unwrap();
+            let imported = engine.import(&export::read(&json).unwrap()).unwrap();
+            assert_eq!((imported.files, imported.kept), (files, 0));
+        }
+        let project = engine.store().projects().unwrap().remove(0);
+        let text = engine.store().file_text(project.id, ".env").unwrap();
+        assert_eq!(text.as_str(), "B_TOKEN=s3cret\nA_EMPTY=");
+        let store = vault.unlocked().unwrap().store();
 
         let id = |name: &str| {
             let projects = store.projects().unwrap();

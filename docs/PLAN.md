@@ -9,7 +9,7 @@ Lisensinya PolyForm Noncommercial 1.0.0: boleh dipakai, diubah, dan dibagikan, a
 1. **Data tidak pernah keluar dari laptop.** Aplikasi dan ekstensi tidak membuka koneksi internet.
 2. **Terkumpul sendiri.** User tidak perlu menginput env secara manual.
 3. **File user tidak ditimpa diam-diam.** File ke aplikasi berjalan otomatis, aplikasi ke file selalu lewat konfirmasi.
-4. **Yang sudah tersimpan tidak hilang.** `.env` terhapus atau folder hilang, datanya tetap ada di aplikasi.
+4. **Yang sudah tersimpan tidak hilang.** `.env` terhapus atau folder hilang, datanya tetap ada di aplikasi sampai user menghapusnya sendiri.
 5. **Tidak tergantung satu editor.** Alur utamanya jalan di editor apa pun, juga saat clone lewat terminal.
 
 ## Bagian-bagiannya
@@ -40,6 +40,7 @@ Ketiganya dibangun dari repo ini. Mac dikerjakan lebih dulu, lalu Windows, lalu 
 | Jalur ke ekstensi editor | Unix domain socket | Named pipe | Unix domain socket |
 | Notifikasi | Notifikasi macOS | Notifikasi Windows | Notifikasi desktop (freedesktop.org) |
 | Izin file | 0600 | Hanya akun pemiliknya (ACL) | 0600 |
+| Nyala saat login | Login Items (`SMAppService`) | Startup Apps | Autostart (`.desktop`) |
 | Mencari editor | `/Applications` | Folder instalasi Windows | `PATH` dan file `.desktop` |
 | File instalasi | `.dmg` | Installer `.exe` | AppImage, `.deb`, `.rpm` |
 
@@ -75,6 +76,18 @@ Yang perlu diperhatikan di Linux: sebagian komputer tidak punya Secret Service, 
 
 Project dikenali dari path folder. Kalau folder lamanya sudah tidak ada dan repo yang sama di-clone lagi, project baru itu mengambil alih data yang tersimpan. Dua clone dari repo yang sama tetap terpisah selama dua-duanya masih ada.
 
+**Menyala saat login**
+- Env hanya terkumpul selama aplikasinya berjalan, jadi ada tawaran untuk menyalakannya saat login. Pilihannya di tangan user, dan bisa diubah di menu *More*.
+- Saat dinyalakan otomatis, jendelanya tidak muncul dan Touch ID tidak diminta.
+
+**Import hasil export**
+- Project dicocokkan lewat path folder, lalu lewat remote yang sama. Kalau tidak ada yang cocok, dicatat sebagai project baru.
+- Isi yang lebih baru menggantikan yang lama, dan yang lama masuk ke riwayat. File yang masih ada di folder project tidak diganti, dan import tidak pernah menulis ke folder project.
+- Setelah repo-nya di-clone di Mac baru, env hasil import ditawarkan seperti restore biasa.
+
+**Menghapus yang sudah tidak dipakai**
+- File env yang sudah tidak ada di folder, dan project yang foldernya sudah tidak ada, bisa dihapus beserta riwayatnya setelah konfirmasi. Kalau project-nya muncul lagi, env-nya terkumpul lagi.
+
 ## Keamanan
 
 Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan yang sama dengan padanannya di tabel atas.
@@ -89,7 +102,7 @@ Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan 
 - Soket lokal hanya bisa diakses oleh user yang sedang login. Yang lewat hanya path folder, nama file, tanggal, dan jumlah nilai. Isi env tidak pernah lewat soket: aplikasi sendiri yang menulis file.
 - Restore saat aplikasi terkunci meminta Touch ID atau password dulu.
 - Clipboard dikosongkan semenit setelah nilai atau seluruh isi file di-copy, kecuali isinya sudah diganti.
-- Salinan env (misalnya untuk production) hanya ada di aplikasi, terenkripsi seperti env lain. Tidak pernah ditulis ke folder project, tidak ikut ditawarkan saat restore, dan tidak tersentuh saat folder dibaca ulang.
+- Salinan env (misalnya untuk production) hanya ada di aplikasi, terenkripsi seperti env lain. Tidak pernah ditulis ke folder project, tidak ikut ditawarkan saat restore, dan tidak tersentuh saat folder dibaca ulang. Editan yang belum disimpan juga disimpan terenkripsi, jadi tidak hilang saat aplikasi ditutup.
 - Export satu file env meminta Touch ID atau password lagi, dan hasilnya teks biasa yang hanya bisa dibaca pemiliknya (0600).
 - Export JSON selalu meminta Touch ID atau password lagi. Default-nya terenkripsi dengan passphrase (Argon2id dan XChaCha20-Poly1305), teks biasa harus dipilih sendiri.
 
@@ -101,6 +114,7 @@ Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan 
 2. **Pemakaian harian (selesai 25 Desember 2026).** Touch ID, pencarian, copy, riwayat versi, export JSON, pilihan boleh kosong.
    Tambahan setelah dicoba: salin seluruh isi file, salinan env untuk production yang bisa diedit dan di-export, Touch ID yang muncul sendiri.
 3. **Restore dan ekstensi (selesai 25 Desember 2026).** Tawaran restore setelah clone, ekstensi untuk Antigravity, VS Code, dan Cursor, daftar project yang dikecualikan.
+   Tambahan setelah diperiksa (26 Desember 2026): nyala saat login, import hasil export, hapus file dan project lama.
 4. **Rilis Mac.** Code signing dengan sertifikat Developer ID (build lokal sekarang memakai tanda tangan ad-hoc), notarization, file `.dmg`, ekstensi di Open VSX dan VS Code Marketplace.
 5. **Windows.** Bagian khusus sistem dipisah sekali supaya ketiga sistem memakai inti yang sama, lalu padanan Windows di tabel atas dibuat. Setiap perubahan di-build dan dites di tiap sistem lewat GitHub Actions. Windows Hello dan installer dicoba di PC Windows sungguhan.
 6. **Linux.** Padanan Linux di tabel atas, dicoba di beberapa distro lewat mesin virtual.

@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { AutoUnlock } from "./autoUnlock";
+import DeleteSheet from "./components/DeleteSheet";
 import EditorsSheet from "./components/EditorsSheet";
 import ExcludedSheet from "./components/ExcludedSheet";
 import ExcludeSheet from "./components/ExcludeSheet";
 import ExportSheet from "./components/ExportSheet";
 import FirstRun from "./components/FirstRun";
+import ImportSheet from "./components/ImportSheet";
 import Locked from "./components/Locked";
-import OpenExportSheet from "./components/OpenExportSheet";
+import LoginOffer from "./components/LoginOffer";
 import ProjectDetail from "./components/ProjectDetail";
 import ProjectList from "./components/ProjectList";
 import Sidebar from "./components/Sidebar";
 import Toast, { type Message } from "./components/Toast";
 import Toolbar from "./components/Toolbar";
+import { drafts } from "./drafts";
 import { filters, list, search, searchWords, type Filter } from "./format";
 
-type SheetName = "export" | "open-export" | "editors" | "exclude" | "excluded";
+type SheetName = "export" | "editors" | "exclude" | "excluded" | "delete";
 
 const ACTIVITY = ["pointerdown", "pointermove", "wheel", "keydown"];
 const ACTIVITY_EVERY = 20_000;
+/** Set once the user has answered the offer to open at login. */
+const LOGIN_ANSWERED = "login-offer-answered";
 
 export default function App() {
   const [overview, setOverview] = useState<api.Overview | null>(null);
@@ -31,6 +36,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [sheet, setSheet] = useState<SheetName | null>(null);
+  const [picked, setPicked] = useState<api.PickedExport | null>(null);
+  const [loginItem, setLoginItem] = useState<api.LoginItem | null>(null);
+  const [loginAnswered, setLoginAnswered] = useState(() => localStorage.getItem(LOGIN_ANSWERED) !== null);
   /** Goes up with every change on disk, so open details know to load again. */
   const [revision, setRevision] = useState(0);
   const latest = useRef(0);
@@ -39,6 +47,8 @@ export default function App() {
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     const isCurrent = () => request === latest.current;
+    // It can also be changed in System Settings.
+    api.getLoginItem().then(setLoginItem, () => setLoginItem(null));
     try {
       const next = await api.getOverview();
       if (!isCurrent()) return;
@@ -47,6 +57,7 @@ export default function App() {
       setOverview(next);
       if (next) return setRevision((n) => n + 1);
       setSheet(null);
+      setPicked(null);
       setMessage(null);
       setQuery("");
     } catch (error) {
@@ -137,6 +148,24 @@ export default function App() {
     auto.lockingByHand();
     void run(api.lock);
   };
+  const pickExport = () =>
+    run(async () => {
+      const file = await api.pickExport();
+      if (file) setPicked(file);
+    });
+  const answerLoginOffer = () => {
+    localStorage.setItem(LOGIN_ANSWERED, "yes");
+    setLoginAnswered(true);
+  };
+  const openAtLogin = (on: boolean) =>
+    run(async () => {
+      const now = await api.setLoginItem(on);
+      setLoginItem(now);
+      answerLoginOffer();
+      if (now === "on") tell("Env Manager opens at login from now on, without its window.");
+      else if (on) tell("Switch on Env Manager in System Settings, under Login Items.");
+      else tell("Env Manager no longer opens at login.");
+    });
   const include = (path: string) => run(() => api.includeFolder(path).then(refresh));
   const copy = (value: api.ValueRef) =>
     run(async () => {
@@ -180,11 +209,29 @@ export default function App() {
     <EditorsSheet revision={revision} onClose={closeSheet} onDone={refresh} />
   );
 
-  if (overview.folders.length === 0 && overview.projects.length === 0) {
+  const importSheet = picked && (
+    <ImportSheet
+      file={picked}
+      onClose={() => setPicked(null)}
+      onDone={async (message) => {
+        await refresh();
+        tell(message);
+      }}
+    />
+  );
+
+  const isNew = overview.folders.length === 0 && overview.projects.length === 0;
+  if (isNew && overview.excluded.length === 0) {
     return (
       <>
-        <FirstRun scanning={scanning} onChoose={addFolder} onEditors={() => setSheet("editors")} />
+        <FirstRun
+          scanning={scanning}
+          onChoose={addFolder}
+          onEditors={() => setSheet("editors")}
+          onImport={pickExport}
+        />
         {editorsSheet}
+        {importSheet}
         {toast}
       </>
     );
@@ -200,7 +247,11 @@ export default function App() {
         onAddFolder={addFolder}
         onRemoveFolder={removeFolder}
         onEditors={() => setSheet("editors")}
-      />
+      >
+        {loginItem === "off" && !loginAnswered && (
+          <LoginOffer onTurnOn={() => openAtLogin(true)} onDismiss={answerLoginOffer} />
+        )}
+      </Sidebar>
       <ProjectList
         title={filters[filter].title}
         matches={matches}
@@ -211,17 +262,19 @@ export default function App() {
       />
       <main className="detail">
         <div className="toolbar" data-tauri-drag-region>
-          {overview.projects.length > 0 && (
-            <Toolbar
-              project={current}
-              onExport={() => setSheet("export")}
-              onOpenExport={() => setSheet("open-export")}
-              onEditors={() => setSheet("editors")}
-              onExclude={() => setSheet("exclude")}
-              onExcluded={() => setSheet("excluded")}
-              onLock={lock}
-            />
-          )}
+          <Toolbar
+            project={current}
+            hasProjects={overview.projects.length > 0}
+            loginItem={loginItem}
+            onExport={() => setSheet("export")}
+            onImport={pickExport}
+            onEditors={() => setSheet("editors")}
+            onExclude={() => setSheet("exclude")}
+            onDelete={() => setSheet("delete")}
+            onExcluded={() => setSheet("excluded")}
+            onLoginItem={openAtLogin}
+            onLock={lock}
+          />
         </div>
         {currentId !== null ? (
           <ProjectDetail
@@ -254,8 +307,9 @@ export default function App() {
             <div className="empty">
               <h2>No env files found yet</h2>
               <p>
-                Clone or create a project in {overview.folders[0]?.label} with any editor. It shows up
-                here as soon as it has a .env or .env.example.
+                {overview.folders.length > 0
+                  ? `Clone or create a project in ${overview.folders[0].label} with any editor. It shows up here as soon as it has a .env or .env.example.`
+                  : "Choose your code folder at the bottom left. Every project in it shows up here."}
               </p>
             </div>
           )
@@ -269,7 +323,23 @@ export default function App() {
           onSaved={tell}
         />
       )}
-      {sheet === "open-export" && <OpenExportSheet onClose={closeSheet} onSaved={tell} />}
+      {sheet === "delete" && current && (
+        <DeleteSheet
+          title={`Delete ${current.name}?`}
+          onClose={closeSheet}
+          onDelete={async () => {
+            await api.deleteProject(current.id);
+            drafts.forget(current.id);
+            closeSheet();
+            await refresh();
+            tell(`Deleted ${current.name}`);
+          }}
+        >
+          {current.onDisk
+            ? "This deletes its saved env files, the copies you made here, and their history. It can’t be undone. The env files in the folder itself aren’t touched."
+            : "Its folder is no longer on your Mac. This deletes its saved env files, the copies you made here, and their history. It can’t be undone. If the project comes back later, it is collected again."}
+        </DeleteSheet>
+      )}
       {sheet === "exclude" && current && (
         <ExcludeSheet project={current} onClose={closeSheet} onDone={refresh} />
       )}
@@ -282,6 +352,7 @@ export default function App() {
         />
       )}
       {editorsSheet}
+      {importSheet}
       {toast}
     </div>
   );

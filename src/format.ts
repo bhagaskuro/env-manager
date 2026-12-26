@@ -1,4 +1,4 @@
-import type { EnvFile, Summary } from "./api";
+import type { EnvFile, Imported, Summary } from "./api";
 
 const DAY = 24 * 60 * 60 * 1000;
 const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", options);
@@ -93,6 +93,13 @@ export function search(projects: Summary[], words: string[]): Match[] {
     if (!openWords(project, words).every(inKeys)) return [];
     return { project, key: foundKeys(project, words)[0] ?? null };
   });
+}
+
+export function importedText({ projects, files, kept }: Imported) {
+  const stayed = `${count(kept, "env file")} here ${kept === 1 ? "is" : "are"} newer or in use, and stayed as ${kept === 1 ? "it is" : "they are"}.`;
+  if (files === 0) return kept === 0 ? "Everything in that export is already here." : `Nothing added. ${stayed}`;
+  const added = `Added ${count(files, "env file")} in ${count(projects, "project")}.`;
+  return kept === 0 ? added : `${added} ${stayed}`;
 }
 
 const COPY_NAMES = ["Production", "Staging", "Testing"];

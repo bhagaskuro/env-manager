@@ -32,7 +32,7 @@ chacha20poly1305 = "0.11.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 base64 = "0.23.1"
-time = { version = "0.3.55", features = ["formatting"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 
 # Passphrase hashing is slow by design, and unbearably so without optimization.
 [profile.dev.package.argon2]
@@ -56,7 +56,8 @@ block2 = "0.6"
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
-objc2-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["objc2-core-services"] }
 objc2-local-authentication = "0.3"
+objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"
 security-framework = "3"

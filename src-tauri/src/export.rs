@@ -1,5 +1,6 @@
-//! Exports to JSON, readable by anyone or encrypted with a passphrase.
+//! Exports to JSON, readable by anyone or encrypted with a passphrase, and reads that back.
 
+use std::fmt;
 use std::fs::{OpenOptions, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -8,6 +9,7 @@ use std::path::Path;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use time::OffsetDateTime;
@@ -34,7 +36,7 @@ struct Document {
     projects: Vec<ExportProject>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ExportProject {
     pub name: String,
     pub repository: Option<String>,
@@ -42,16 +44,32 @@ pub struct ExportProject {
     pub files: Vec<ExportFile>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportFile {
     pub path: String,
     pub updated_at: String,
     /// Made in the app, without a file in the project's folder. Left out when false.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy: bool,
-    #[serde(serialize_with = "in_file_order")]
+    #[serde(serialize_with = "in_file_order", deserialize_with = "from_file_order")]
     pub values: Vec<Entry>,
+    /// The file as it was written, with its comments. The first exports didn't have this.
+    pub text: Option<String>,
+}
+
+/// Enough to tell what kind of file this is.
+#[derive(Deserialize)]
+struct Header {
+    app: String,
+    format: u32,
+    #[serde(default)]
+    encrypted: bool,
+}
+
+#[derive(Deserialize)]
+struct Projects {
+    projects: Vec<ExportProject>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +92,34 @@ fn in_file_order<S: Serializer>(
         map.serialize_entry(&entry.key, &entry.value)?;
     }
     map.end()
+}
+
+fn from_file_order<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<Entry>, D::Error> {
+    struct Values;
+    impl<'de> Visitor<'de> for Values {
+        type Value = Vec<Entry>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("keys with their values")
+        }
+        fn visit_map<M: MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> std::result::Result<Vec<Entry>, M::Error> {
+            let mut entries = Vec::new();
+            while let Some((key, value)) = map.next_entry()? {
+                entries.push(Entry { key, value });
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(Values)
+}
+
+pub fn from_date(text: &str) -> Result<i64> {
+    let date = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| Error::NotAnExport)?;
+    Ok(date.unix_timestamp() * 1000)
 }
 
 pub fn date(ms: i64) -> String {
@@ -118,11 +164,26 @@ pub fn encrypt(json: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     })?)
 }
 
-pub fn decrypt(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let envelope: Envelope = serde_json::from_slice(file).map_err(|_| Error::NotAnExport)?;
-    if envelope.app != APP || envelope.format != FORMAT || !envelope.encrypted {
+/// Whether an exported file needs its passphrase. Fails for any other kind of file.
+pub fn is_encrypted(file: &[u8]) -> Result<bool> {
+    let header: Header = serde_json::from_slice(file).map_err(|_| Error::NotAnExport)?;
+    if header.app != APP || header.format != FORMAT {
         return Err(Error::NotAnExport);
     }
+    Ok(header.encrypted)
+}
+
+/// What is in an export that isn't encrypted, or isn't any more.
+pub fn read(json: &[u8]) -> Result<Vec<ExportProject>> {
+    let contents: Projects = serde_json::from_slice(json).map_err(|_| Error::NotAnExport)?;
+    Ok(contents.projects)
+}
+
+pub fn decrypt(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>> {
+    if !is_encrypted(file)? {
+        return Err(Error::NotAnExport);
+    }
+    let envelope: Envelope = serde_json::from_slice(file).map_err(|_| Error::NotAnExport)?;
     let decode = |text: &str| BASE64.decode(text).map_err(|_| Error::NotAnExport);
     let key = derive_key(passphrase, &decode(&envelope.salt)?)?;
     let json = Cipher::new(&key).open(&decode(&envelope.data)?, CONTEXT);
@@ -162,6 +223,7 @@ mod tests {
             updated_at: date(1_798_165_320_000),
             copy: false,
             values: vec![entry("Z_FIRST", "a \"quoted\" ☕"), entry("A_SECOND", "")],
+            text: Some("# note\nZ_FIRST='a \"quoted\" ☕'\nA_SECOND=\n".into()),
         };
         let project = ExportProject {
             name: "shop".into(),
@@ -185,6 +247,24 @@ mod tests {
     }
 
     #[test]
+    fn reads_back_what_was_exported_now_and_by_the_first_version() {
+        let json = sample();
+        assert!(!is_encrypted(&json).unwrap());
+        let file = &read(&json).unwrap()[0].files[0];
+        let keys: Vec<_> = file.values.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["Z_FIRST", "A_SECOND"]);
+        assert_eq!(from_date(&file.updated_at).unwrap(), 1_798_165_320_000);
+        assert!(file.text.as_ref().unwrap().starts_with("# note"));
+
+        let first = br#"{"app":"Env Manager","format":1,"exportedAt":"2026-12-25T02:22:00Z",
+            "projects":[{"name":"shop","repository":null,"folder":"~/shop","files":[
+            {"path":".env","updatedAt":"2026-12-25T02:22:00Z","values":{"A":"1"}}]}]}"#;
+        assert!(!is_encrypted(first).unwrap());
+        let file = &read(first).unwrap()[0].files[0];
+        assert!(file.text.is_none() && !file.copy && file.values[0].value == "1");
+    }
+
+    #[test]
     fn encrypted_export_opens_only_with_its_passphrase() {
         let json = sample();
         let file = encrypt(&json, "correct horse").unwrap();
@@ -192,6 +272,7 @@ mod tests {
         for hidden in ["Z_FIRST", "quoted", "shop", "acme"] {
             assert!(!text.contains(hidden), "{hidden}");
         }
+        assert!(is_encrypted(&file).unwrap());
         assert_eq!(*decrypt(&file, "correct horse").unwrap(), *json);
         let wrong = decrypt(&file, "correct hors");
         assert!(matches!(wrong, Err(Error::WrongPassphrase)));

@@ -1,8 +1,10 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { Detail, Editor, EnvFile, EnvKey, Folder, HistoryEntry, Overview } from "../api";
+import type { Detail, Editor, EnvFile, EnvKey, Folder, HistoryEntry, LoginItem, Overview } from "../api";
 
-/** Made-up projects for a plain browser. Add `?empty` for the first run or `?locked` for the lock. */
+/**
+ * Made-up projects for a plain browser. Add `?empty` for the first run, `?locked` for the
+ * lock or `?plain` to import a file without a passphrase. */
 export function useSampleData() {
   const options = new URLSearchParams(location.search);
   const empty = options.has("empty");
@@ -13,10 +15,12 @@ export function useSampleData() {
   let excluded: Folder[] = [];
   let editors = sampleEditors();
   const texts = new Map<string, string>();
+  const kept = new Map<string, string>([["Staging", "# Made-up values\nAPI_KEY=typed-but-not-saved\n"]]);
+  let loginItem: LoginItem = "off";
 
   mockIPC(
     async (command, args) => {
-      const { id, file, key, path, allow, passphrase, forget, apps, name, text } = (args ?? {}) as Record<
+      const { id, file, files, key, path, allow, passphrase, forget, apps, name, text, on } = (args ?? {}) as Record<
         string,
         never
       >;
@@ -51,7 +55,7 @@ export function useSampleData() {
           change((project) => {
             const from = project.files.find((f) => f.path === file)!;
             const keys = from.keys.map((k) => ({ ...k, state: k.state === "set" ? k.state : "empty" }) as EnvKey);
-            project.files.push({ ...from, path: name, keySource: null, earlierVersions: 0, copy: true, keys });
+            project.files.push({ ...from, path: name, keySource: null, present: false, earlierVersions: 0, copy: true, keys });
           });
           return name;
         case "reveal_file": {
@@ -59,23 +63,51 @@ export function useSampleData() {
           const line = (k: EnvKey) => `${k.key}=${k.state === "set" ? "sample" : ""}`;
           return texts.get(file) ?? `# Made-up values\n${keys.map(line).join("\n")}\n`;
         }
+        case "reveal_draft":
+          return kept.get(file) ?? null;
+        case "save_draft":
+          if (text === null) kept.delete(file);
+          else kept.set(file, text);
+          return;
         case "save_copy":
           texts.set(file, text);
+          kept.delete(file);
           change((project) => {
             const copy = project.files.find((f) => f.path === file)!;
             const pairs = [...(text as string).matchAll(/^([\w.-]+)=(.*)$/gm)];
             copy.keys = pairs.map(([, k, v]) => ({ key: k, state: v ? "set" : "empty", value: null }));
             copy.earlierVersions++;
+            copy.unsaved = false;
           });
           return;
-        case "delete_copy":
-          return change((project) => {
-            project.files = project.files.filter((f) => f.path !== file);
+        case "delete_files": {
+          const gone = files as string[];
+          change((project) => {
+            project.files = project.files.filter((f) => !gone.includes(f.path));
+            project.restore = null;
           });
+          projects = projects.filter((p) => p.files.length > 0 || p.restore);
+          return;
+        }
+        case "delete_project":
+          projects = projects.filter((p) => p.id !== id);
+          return;
+        case "login_item":
+          return loginItem;
+        case "set_login_item":
+          return (loginItem = on ? "on" : "off");
         case "export_file":
           return "~/Desktop/storefront-api-production.env";
         case "export_env":
           return "~/Desktop/storefront-api-env.json";
+        case "pick_export":
+          return { name: "env-manager-export.json", encrypted: !options.has("plain") };
+        case "import_export":
+          if (passphrase === "wrong") {
+            throw "That passphrase doesn’t open this file, or the file is damaged.";
+          }
+          projects = sample();
+          return { projects: projects.length, files: 7, kept: 1 };
         case "decrypt_export":
           if (passphrase === "wrong") {
             throw "That passphrase doesn’t open this file, or the file is damaged.";
@@ -112,7 +144,10 @@ export function useSampleData() {
         case "exclude_project": {
           const folder = projects.find((p) => p.id === id)!.folder;
           excluded = [...excluded, { path: folder, label: folder }];
-          change((project) => (project.excluded = true));
+          change((project) => {
+            project.excluded = true;
+            project.watched = false;
+          });
           if (forget) projects = projects.filter((p) => p.id !== id);
           return;
         }
@@ -121,7 +156,7 @@ export function useSampleData() {
           return;
         case "include_folder":
           excluded = excluded.filter((f) => f.path !== path);
-          projects = projects.map((p) => (p.folder === path ? { ...p, excluded: false } : p));
+          projects = projects.map((p) => (p.folder === path ? { ...p, excluded: false, watched: p.onDisk } : p));
           return;
         case "project":
           return projects.find((p) => p.id === id);
@@ -192,6 +227,7 @@ function sample(): Detail[] {
     keySource: null,
     earlierVersions: path === ".env" ? 3 : 0,
     copy: false,
+    unsaved: false,
     keys,
     ...more,
   });
@@ -203,6 +239,7 @@ function sample(): Detail[] {
     updatedAt: Date.now() - age * hour,
     onDisk: true,
     excluded: false,
+    watched: true,
     restore: null,
     missing: files.flatMap((f) => f.keys).filter((k) => k.state === "missing").length,
     repository: repo,
@@ -230,7 +267,14 @@ function sample(): Detail[] {
         { present: false, keySource: ".env.example" },
       ),
     ]),
-    { ...project(4, "inventory-sync", "gitlab.com/acme/inventory-sync", 72, [file(".env", set("API_KEY"))]), onDisk: false },
+    {
+      ...project(4, "inventory-sync", "gitlab.com/acme/inventory-sync", 72, [
+        file(".env", set("API_KEY")),
+        file("Staging", set("API_KEY"), { present: false, copy: true, unsaved: true }),
+      ]),
+      onDisk: false,
+      watched: false,
+    },
     {
       ...project(5, "notes-cli", null, 300, [file(".env", set("TOKEN"), { present: false })]),
       restore: { files: [".env"], values: 1, updatedAt: Date.now() - 300 * hour, from: null },

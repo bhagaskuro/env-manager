@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "./api";
-import { copyName, filters, foundKeys, list, longDate, monogram, search, searchWords, shortDate } from "./format";
+import { copyName, filters, foundKeys, importedText, list, longDate, monogram, search, searchWords, shortDate } from "./format";
 
 const at = (text: string) => new Date(text).getTime();
 const now = at("2026-12-25T15:00:00");
@@ -88,6 +88,16 @@ it("doesn't ask for values in an excluded project", () => {
   const project = { missing: 2, excluded: false } as Summary;
   expect(filters.missing.test(project)).toBe(true);
   expect(filters.missing.test({ ...project, excluded: true })).toBe(false);
+});
+
+it("says what an import did", () => {
+  const text = (projects: number, files: number, kept: number) => importedText({ projects, files, kept });
+  expect(text(2, 3, 0)).toBe("Added 3 env files in 2 projects.");
+  expect(text(1, 1, 1)).toBe(
+    "Added 1 env file in 1 project. 1 env file here is newer or in use, and stayed as it is.",
+  );
+  expect(text(0, 0, 2)).toBe("Nothing added. 2 env files here are newer or in use, and stayed as they are.");
+  expect(text(0, 0, 0)).toBe("Everything in that export is already here.");
 });
 
 it("suggests a name for a copy that is still free next to that file", () => {

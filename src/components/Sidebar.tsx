@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CircleAlert, FolderX, GitBranch, Laptop, LayoutGrid, type LucideIcon } from "lucide-react";
 import type { Overview } from "../api";
 import { filters, type Filter } from "../format";
@@ -11,6 +12,8 @@ interface Props {
   onAddFolder: () => void;
   onRemoveFolder: (path: string) => void;
   onEditors: () => void;
+  /** An offer above the folders, if there is one. */
+  children: ReactNode;
 }
 
 const TILES: [Filter, LucideIcon][] = [
@@ -25,7 +28,7 @@ const HOSTS: [Filter, LucideIcon][] = [
   ["none", Laptop],
 ];
 
-export default function Sidebar({ overview, filter, onFilter, ...folders }: Props) {
+export default function Sidebar({ overview, filter, onFilter, children, ...folders }: Props) {
   const total = (id: Filter) => overview.projects.filter(filters[id].test).length;
   const item = (className: string, id: Filter, Icon: LucideIcon) => (
     <button
@@ -48,6 +51,7 @@ export default function Sidebar({ overview, filter, onFilter, ...folders }: Prop
       {HOSTS.filter(([id]) => id !== "other" || total(id) > 0).map(([id, Icon]) =>
         item("host", id, Icon),
       )}
+      {children}
       <WatchedFolders overview={overview} {...folders} />
     </nav>
   );

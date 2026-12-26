@@ -8,6 +8,7 @@ mod error;
 mod export;
 mod git;
 mod history;
+mod import;
 mod lock;
 mod mac;
 mod notifications;
@@ -56,7 +57,14 @@ pub fn run() {
             app.manage(Vault::new(Engine::open(&data_dir, on_news)));
             socket::listen(handle.clone(), &data_dir.join("editor.sock"));
             commands::lock_when_idle(handle.clone());
-            mac::on_screen_lock(move || commands::lock_now(&handle));
+            mac::on_screen_lock({
+                let handle = handle.clone();
+                move || commands::lock_now(&handle)
+            });
+            // At login it only has to collect, so it stays out of the way until someone opens it.
+            if !mac::opened_at_login() {
+                commands::show_window(&handle);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -81,9 +89,14 @@ pub fn run() {
             commands::duplicate_file,
             commands::reveal_file,
             commands::save_copy,
-            commands::delete_copy,
+            commands::reveal_draft,
+            commands::save_draft,
+            commands::delete_files,
+            commands::delete_project,
             commands::export_file,
             commands::export_env,
+            commands::pick_export,
+            commands::import_export,
             commands::decrypt_export,
             commands::add_folder,
             commands::remove_folder,
@@ -93,6 +106,8 @@ pub fn run() {
             commands::include_folder,
             commands::editors,
             commands::connect_editors,
+            commands::login_item,
+            commands::set_login_item,
             commands::open_repository,
             commands::show_in_finder
         ])

@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "Env Manager",
+        "visible": false,
         "width": 1160,
         "height": 740,
         "minWidth": 920,

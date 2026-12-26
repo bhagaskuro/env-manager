@@ -119,6 +119,8 @@ impl Session {
 }
 
 impl Sessions {
+    /// `refresh_access` asks the store while it holds this, so nothing that holds the store may come
+    /// here. The two would wait for each other forever.
     fn all(&self) -> MutexGuard<'_, Vec<Session>> {
         self.all.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -313,7 +315,12 @@ fn restore(app: &AppHandle, id: u64, folder: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::mpsc::channel;
+
     use super::*;
+    use crate::commands::list_projects;
+    use crate::engine::Engine;
 
     /// The other half of this is `Message` and `Request` in `extension/src/connection.ts`.
     #[test]
@@ -353,6 +360,38 @@ mod tests {
         };
         let access = serde_json::to_string(&access).unwrap();
         assert_eq!(access, r#"{"type":"access","access":"allowed"}"#);
+    }
+
+    #[test]
+    fn listing_projects_while_editors_connect_never_gets_stuck() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Box::new(|_| {})).unwrap();
+        let shared = Arc::new((Vault::new(Ok(engine)), Sessions::default()));
+        let (stream, _editor) = UnixStream::pair().unwrap();
+        shared.1.all().push(Session {
+            id: 0,
+            app: "/Applications/Cursor.app".into(),
+            token: "t".to_string().into(),
+            access: Access::Waiting,
+            folders: Vec::new(),
+            stream,
+        });
+
+        let (done, finished) = channel();
+        thread::spawn(move || {
+            shared.1.refresh_access(|app, token| {
+                let listing = shared.clone();
+                thread::spawn(move || list_projects(&listing.0, &listing.1).map(drop));
+                // Long enough for the listing to take what it needs first.
+                thread::sleep(Duration::from_millis(300));
+                let store = shared.0.engine()?.store();
+                store.allow_editor(app)?;
+                store.editor_access(app, token)
+            });
+            let _ = done.send(shared.1.connected());
+        });
+        let connected = finished.recv_timeout(Duration::from_secs(10));
+        assert_eq!(connected.expect("stuck"), ["/Applications/Cursor.app"]);
     }
 
     #[test]

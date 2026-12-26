@@ -82,6 +82,31 @@ pub fn parse(text: &str) -> Vec<Entry> {
     entries
 }
 
+/// Env text that reads back as exactly these values.
+pub fn write(entries: &[Entry]) -> String {
+    let lines = entries
+        .iter()
+        .map(|e| format!("{}={}\n", e.key, quoted(&e.value)));
+    lines.collect()
+}
+
+/// Escapes only as a last resort, because not every tool understands them.
+fn quoted(value: &str) -> String {
+    let is_special =
+        |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '#' | '$' | '\\');
+    if !value.contains(is_special) {
+        return value.to_string();
+    }
+    let reads_back = |text: &String| parse(&format!("K={text}")).iter().any(|e| e.value == value);
+    let mut simple = ['\'', '"', '`']
+        .map(|q| format!("{q}{value}{q}"))
+        .into_iter();
+    simple.find(reads_back).unwrap_or_else(|| {
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{}\"", escaped.replace('$', "\\$"))
+    })
+}
+
 fn split_line(text: &str) -> (&str, &str) {
     match text.find('\n') {
         Some(i) => (text[..i].trim_end_matches('\r'), &text[i + 1..]),
@@ -252,6 +277,35 @@ mod tests {
                 ("B".to_string(), "x=y==".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn written_values_read_back_the_same() {
+        let values = [
+            "",
+            "plain",
+            "postgres://a:b@host/db?x=1&y=2",
+            "two words",
+            " spaces around ",
+            "#fff # not a comment",
+            "it's",
+            "say \"hi\"",
+            "it's \"both\"",
+            "'\"` $HOME \\n",
+            "ends with \\",
+            "-----BEGIN\nabc=\n-----END\n",
+            "tab\tand\r\nwindows",
+            "$PRICE",
+            "☕",
+        ];
+        let entry = |(i, value): (usize, &&str)| Entry {
+            key: format!("K{i}"),
+            value: value.to_string(),
+        };
+        let entries: Vec<Entry> = values.iter().enumerate().map(entry).collect();
+        assert_eq!(parse(&write(&entries)), entries);
+        assert_eq!(quoted("two words"), "'two words'");
+        assert_eq!(quoted("a=b"), "a=b");
     }
 
     #[test]

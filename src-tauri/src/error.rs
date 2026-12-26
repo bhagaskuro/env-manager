@@ -34,6 +34,12 @@ pub enum Error {
     CopyName,
     #[error("There is already a {0} here. Choose another name.")]
     CopyExists(String),
+    #[error(
+        "Env Manager still reads this folder, so it would come right back. Exclude it instead."
+    )]
+    StillWatched,
+    #[error("macOS didn’t change what opens at login: {0}")]
+    LoginItem(String),
     #[error("That is too much text for one env file.")]
     CopyTooLarge,
     #[error("{editor} didn’t accept the extension: {reason}")]
@@ -44,7 +50,7 @@ pub enum Error {
     ShortPassphrase,
     #[error("That passphrase doesn’t open this file, or the file is damaged.")]
     WrongPassphrase,
-    #[error("That file isn’t an encrypted Env Manager export.")]
+    #[error("That file isn’t an Env Manager export, or it is damaged.")]
     NotAnExport,
     #[error("The database couldn’t be read: {0}")]
     Database(#[from] rusqlite::Error),

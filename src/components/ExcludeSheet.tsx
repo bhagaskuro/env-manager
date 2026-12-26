@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import * as api from "../api";
-import { dropDrafts } from "./EnvFileCard";
+import { drafts } from "../drafts";
 import Sheet from "./Sheet";
 
 interface Props {
@@ -20,7 +20,7 @@ export default function ExcludeSheet({ project, onClose, onDone }: Props) {
     setFailure(null);
     try {
       await api.excludeProject(project.id, forget);
-      if (forget) dropDrafts(project.id);
+      if (forget) drafts.forget(project.id);
       onClose();
       onDone();
     } catch (error) {

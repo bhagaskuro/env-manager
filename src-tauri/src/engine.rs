@@ -13,7 +13,9 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use crate::crypto::{Cipher, load_or_create_key};
 use crate::env_file::classify;
 use crate::error::{Error, Result};
+use crate::export::ExportProject;
 use crate::git::is_checked_out;
+use crate::import::Imported;
 use crate::restore::Offer;
 use crate::scanner::{covers, is_inside_skipped_dir, is_skipped_dir, project_root, scan};
 use crate::store::{Folder, Store};
@@ -190,6 +192,27 @@ impl Engine {
     pub fn include(&self, folder: &Path) -> Result<()> {
         self.store().include(folder)?;
         self.sync()
+    }
+
+    /// Deletes what is saved for a project whose folder is gone, or isn't read any more. When the
+    /// folder comes back, it is collected like any other.
+    pub fn forget(&self, project: i64) -> Result<()> {
+        let _one_at_a_time = lock(&self.shared.scanning);
+        let store = self.store();
+        let folder = store.project_path(project)?;
+        if folder.is_dir() && store.is_watched(&folder)? {
+            return Err(Error::StillWatched);
+        }
+        store.forget(project)
+    }
+
+    pub fn import(&self, projects: &[ExportProject]) -> Result<Imported> {
+        let imported = {
+            let _one_at_a_time = lock(&self.shared.scanning);
+            self.store().import(projects)?
+        };
+        self.sync()?;
+        Ok(imported)
     }
 
     /// Writes saved env files to a project's folder. Files that are already there stay as they are.
@@ -604,6 +627,37 @@ mod tests {
         live.engine.restore(offer.project).unwrap();
         assert!(second.join(".env").exists());
         assert!(live.offers.recv_timeout(Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn a_deleted_project_is_collected_again_when_its_folder_comes_back() {
+        let live = Live::start();
+        origin(&live);
+        let shop = clone(&live, "shop");
+        fs::write(shop.join(".env"), "A=1").unwrap();
+        live.wait_until("saved .env", |store| store.projects().unwrap().len() == 1);
+        let only = || live.engine.store().projects().unwrap().remove(0);
+        assert!(only().watched);
+        let refused = live.engine.forget(only().id);
+        assert!(matches!(refused, Err(Error::StillWatched)));
+
+        fs::remove_dir_all(&shop).unwrap();
+        live.wait_until("deleted folder", |store| {
+            !store.projects().unwrap()[0].on_disk
+        });
+        assert!(!only().watched);
+        live.engine.forget(only().id).unwrap();
+        assert!(live.engine.store().is_empty().unwrap());
+
+        clone(&live, "shop");
+        fs::write(shop.join(".env"), "A=2").unwrap();
+        live.wait_until("the new clone", |store| !store.is_empty().unwrap());
+
+        // A folder that isn't read any more can stay where it is.
+        let code = fs::canonicalize(live.code()).unwrap();
+        live.engine.remove_folder(&code).unwrap();
+        live.engine.forget(only().id).unwrap();
+        assert!(live.engine.store().is_empty().unwrap() && shop.exists());
     }
 
     #[test]

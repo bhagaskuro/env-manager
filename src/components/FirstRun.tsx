@@ -1,13 +1,14 @@
-import { Fingerprint, Folder, Plug } from "lucide-react";
+import { FileInput, Fingerprint, Folder, Plug } from "lucide-react";
 import AppMark from "./AppMark";
 
 interface Props {
   scanning: boolean;
   onChoose: () => void;
   onEditors: () => void;
+  onImport: () => void;
 }
 
-export default function FirstRun({ scanning, onChoose, onEditors }: Props) {
+export default function FirstRun({ scanning, onChoose, onEditors, onImport }: Props) {
   return (
     <main className="centered">
       <div className="drag-strip" data-tauri-drag-region />
@@ -38,6 +39,18 @@ export default function FirstRun({ scanning, onChoose, onEditors }: Props) {
         </div>
         <button className="button" onClick={onEditors}>
           Connect
+        </button>
+      </section>
+      <section className="step">
+        <span className="step-icon">
+          <FileInput />
+        </span>
+        <div>
+          <h2>Import an export</h2>
+          <p>Optional. For env files that you exported on another Mac.</p>
+        </div>
+        <button className="button" onClick={onImport}>
+          Import
         </button>
       </section>
       <section className="step">

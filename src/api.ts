@@ -12,6 +12,8 @@ export interface Summary {
   updatedAt: number;
   onDisk: boolean;
   excluded: boolean;
+  /** Its folder is still read, so deleting it here would only bring it back. */
+  watched: boolean;
   missing: number;
   /** Key names, for searching. */
   keys: string[];
@@ -46,6 +48,8 @@ export interface EnvFile {
   earlierVersions: number;
   /** Made in the app, so it can be edited here and has no file in the project's folder. */
   copy: boolean;
+  /** A copy with edits that weren't saved before the app was closed. */
+  unsaved: boolean;
   keys: EnvKey[];
 }
 
@@ -82,6 +86,23 @@ export interface HistoryEntry {
   keys: number;
 }
 
+export interface PickedExport {
+  name: string;
+  encrypted: boolean;
+}
+
+export interface Imported {
+  /** Projects that got something. */
+  projects: number;
+  /** Env files that are new here, or newer than what was saved. */
+  files: number;
+  /** Env files that say something else here, and stayed that way. */
+  kept: number;
+}
+
+/** `blocked` was switched off in System Settings. `unavailable` is a build that isn't an app. */
+export type LoginItem = "on" | "off" | "blocked" | "unavailable";
+
 /** Points at one value, now or in an earlier version. */
 export interface ValueRef {
   id: number;
@@ -109,17 +130,32 @@ export const duplicateFile = (id: number, file: string, name: string) =>
 export const revealFile = (id: number, file: string) => invoke<string>("reveal_file", { id, file });
 export const saveCopy = (id: number, file: string, text: string) =>
   invoke<void>("save_copy", { id, file, text });
-export const deleteCopy = (id: number, file: string) => invoke<void>("delete_copy", { id, file });
+/** Edits that weren't saved before the app was closed. */
+export const revealDraft = (id: number, file: string) =>
+  invoke<string | null>("reveal_draft", { id, file });
+/** Keeps edits that aren't saved yet, or drops them with `null`. */
+export const saveDraft = (id: number, file: string, text: string | null) =>
+  invoke<void>("save_draft", { id, file, text });
+/** For copies, and for env files that are gone from the project's folder. */
+export const deleteFiles = (id: number, files: string[]) => invoke<void>("delete_files", { id, files });
+/** For projects whose folder isn't read any more. */
+export const deleteProject = (id: number) => invoke<void>("delete_project", { id });
 /** Gives back where the file was saved, or `null` after a cancel. */
 export const exportFile = (id: number, file: string) =>
   invoke<string | null>("export_file", { id, file });
 export const setAllowedEmpty = (value: ValueRef, allow: boolean) =>
   invoke<void>("set_allowed_empty", { ...value, allow });
 
-/** Both give back where the file was saved, or `null` after a cancel. */
+/** Gives back where the file was saved, or `null` after a cancel. */
 export const exportEnv = (id: number | null, passphrase: string | null) =>
   invoke<string | null>("export_env", { id, passphrase });
-export const decryptExport = (passphrase: string) =>
+
+/** Lets the user choose an exported file, for the two below. `null` after a cancel. */
+export const pickExport = () => invoke<PickedExport | null>("pick_export");
+export const importExport = (passphrase: string | null) =>
+  invoke<Imported>("import_export", { passphrase });
+/** Gives back where the readable copy was saved, or `null` after a cancel. */
+export const decryptExport = (passphrase: string | null) =>
   invoke<string | null>("decrypt_export", { passphrase });
 
 export const addFolder = () => invoke<void>("add_folder");
@@ -137,6 +173,10 @@ export const includeFolder = (path: string) => invoke<void>("include_folder", { 
 export const getEditors = () => invoke<Editor[]>("editors");
 /** Makes these the only connected editors, and installs the extension where it's new. */
 export const connectEditors = (apps: string[]) => invoke<void>("connect_editors", { apps });
+
+export const getLoginItem = () => invoke<LoginItem>("login_item");
+/** Gives back what it is afterwards. */
+export const setLoginItem = (on: boolean) => invoke<LoginItem>("set_login_item", { on });
 
 export const openRepository = (id: number) => invoke<void>("open_repository", { id });
 export const showInFinder = (id: number) => invoke<void>("show_in_finder", { id });

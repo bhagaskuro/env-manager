@@ -1,31 +1,31 @@
 import { useState } from "react";
-import * as api from "../api";
 import Sheet from "./Sheet";
 
 interface Props {
-  id: number;
-  file: string;
+  title: string;
+  /** What is lost. */
+  children: string;
+  onDelete: () => Promise<void>;
   onClose: () => void;
-  onDone: () => void;
 }
 
-export default function DeleteCopySheet({ id, file, onClose, onDone }: Props) {
+export default function DeleteSheet({ title, children, onDelete, onClose }: Props) {
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const remove = async () => {
+    setBusy(true);
+    setFailure(null);
     try {
-      await api.deleteCopy(id, file);
+      await onDelete();
       onClose();
-      onDone();
     } catch (error) {
       setFailure(String(error));
+      setBusy(false);
     }
   };
   return (
-    <Sheet title={`Delete ${file}?`} onClose={onClose}>
-      <p>
-        Its values and history are saved only in Env Manager, so this can’t be undone. The env files in
-        the project folder aren’t touched.
-      </p>
+    <Sheet title={title} onClose={onClose}>
+      <p>{children}</p>
       {failure && (
         <p className="failure" role="alert">
           {failure}
@@ -35,7 +35,7 @@ export default function DeleteCopySheet({ id, file, onClose, onDone }: Props) {
         <button className="button" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        <button className="button danger" onClick={remove}>
+        <button className="button danger" disabled={busy} onClick={remove}>
           Delete
         </button>
       </footer>

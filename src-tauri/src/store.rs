@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::git::{Remote, is_checked_out};
 use crate::history::{self, HistoryEntry};
 use crate::restore::Offer;
-use crate::scanner::{FoundFile, FoundProject};
+use crate::scanner::{FoundFile, FoundProject, covers};
 use crate::view::{self, AllowedEmpty, FileView, StoredFile};
 
 /// Older contents kept per file, so a script that rewrites `.env` all day can't fill the disk.
@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS versions_by_file ON versions (file_id, id);
 ";
 
 /// One step for each release that changed the database. The step number is its `user_version`.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     "ALTER TABLE projects ADD COLUMN allowed_empty BLOB;",
     "ALTER TABLE projects ADD COLUMN offered INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE folders ADD COLUMN from_editor INTEGER NOT NULL DEFAULT 0;
@@ -59,6 +59,7 @@ const MIGRATIONS: [&str; 3] = [
          token BLOB
      );",
     "ALTER TABLE files ADD COLUMN copy INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE files ADD COLUMN draft BLOB;",
 ];
 
 /// A file to save for the first time.
@@ -78,6 +79,8 @@ pub struct Project {
     pub remote: Option<Remote>,
     pub on_disk: bool,
     pub excluded: bool,
+    /// Scans read its folder, so anything deleted here would come right back.
+    pub watched: bool,
     pub updated_at: i64,
     pub files: Vec<FileView>,
 }
@@ -179,6 +182,39 @@ impl Store {
             [text(folder)],
         )?;
         Ok(())
+    }
+
+    /// True when a scan reads this folder, if it exists.
+    pub fn is_watched(&self, folder: &Path) -> Result<bool> {
+        let is_covered = self.folders()?.iter().any(|f| covers(&f.path, folder));
+        Ok(is_covered && !self.is_excluded(folder)?)
+    }
+
+    pub fn project_path(&self, id: i64) -> Result<PathBuf> {
+        let query = "SELECT path FROM projects WHERE id = ?1";
+        let path = self
+            .db
+            .query_row(query, [id], |row| row.get::<_, String>(0));
+        Ok(path.optional()?.ok_or(Error::NotFound)?.into())
+    }
+
+    /// Deletes saved files with their history: copies made here, and env files that are gone from
+    /// the project's folder. The project goes too once nothing of it is left.
+    pub fn delete_files(&mut self, project: i64, paths: &[String]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for path in paths {
+            let query = "DELETE FROM files WHERE project_id = ?1 AND rel_path = ?2 \
+                         AND (copy = 1 OR present = 0 OR EXISTS \
+                         (SELECT 1 FROM projects WHERE id = ?1 AND on_disk = 0))";
+            if tx.execute(query, params![project, path])? == 0 {
+                return Err(Error::NotFound);
+            }
+        }
+        let nothing_left = "DELETE FROM projects WHERE id = ?1 AND NOT EXISTS \
+                            (SELECT 1 FROM files WHERE project_id = ?1 AND (template = 0 OR present = 1))";
+        tx.execute(nothing_left, [project])?;
+        tx.commit()?;
+        self.clear_log()
     }
 
     /// Deletes everything saved for a project, earlier versions included.
@@ -305,6 +341,7 @@ impl Store {
         Ok(Project {
             id,
             excluded: self.is_excluded(&path)?,
+            watched: on_disk && self.is_watched(&path)?,
             path,
             remote: remote.map(Remote::from_stored),
             on_disk,
@@ -332,13 +369,7 @@ impl Store {
 
     /// Everything in an env file exactly as it was saved, comments included.
     pub fn file_text(&self, project_id: i64, path: &str) -> Result<Zeroizing<String>> {
-        let file = self.shown_file(project_id, path)?;
-        let text = Zeroizing::new(String::from_utf8_lossy(&file.content).into_owned());
-        // A byte order mark would become part of the first key once pasted.
-        Ok(match text.strip_prefix('\u{feff}') {
-            Some(rest) => Zeroizing::new(rest.to_string()),
-            None => text,
-        })
+        Ok(self.shown_file(project_id, path)?.text())
     }
 
     /// What changed in one env file over time, newest first.
@@ -443,7 +474,7 @@ impl Store {
     fn files(&self, project_id: i64) -> Result<Vec<StoredFile>> {
         let mut query = self.db.prepare(
             "SELECT id, rel_path, template, content, present, updated_at, \
-             (SELECT count(*) FROM versions WHERE file_id = files.id), copy \
+             (SELECT count(*) FROM versions WHERE file_id = files.id), copy, draft IS NOT NULL \
              FROM files WHERE project_id = ?1 ORDER BY rel_path",
         )?;
         let mut rows = query.query([project_id])?;
@@ -460,6 +491,7 @@ impl Store {
                 updated_at: row.get(5)?,
                 earlier_versions: row.get(6)?,
                 copy: row.get(7)?,
+                unsaved: row.get(8)?,
             });
         }
         Ok(files)
@@ -469,6 +501,13 @@ impl Store {
 impl StoredFile {
     pub fn entries(&self) -> Vec<env_file::Entry> {
         parse(&self.content)
+    }
+
+    pub fn text(&self) -> Zeroizing<String> {
+        let text = String::from_utf8_lossy(&self.content);
+        // A byte order mark would become part of the first key once pasted.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        Zeroizing::new(text.to_string())
     }
 }
 
@@ -923,7 +962,7 @@ mod tests {
         assert_eq!(f.store.offer(id).unwrap().unwrap().files, [".env"]);
         assert_eq!(f.store.files_with_values(id).unwrap().len(), 2);
 
-        f.store.delete_copy(id, &copy).unwrap();
+        f.store.delete_files(id, &[copy]).unwrap();
         assert_eq!(f.only().files.len(), 1);
     }
 
@@ -943,11 +982,94 @@ mod tests {
 
         let edit = f.store.save_copy(id, "web/.env", "A=2", 2);
         assert!(matches!(edit, Err(Error::NotFound)));
-        let delete = f.store.delete_copy(id, "web/.env");
+        let delete = f.store.delete_files(id, &["web/.env".into()]);
         assert!(matches!(delete, Err(Error::NotFound)));
         let huge = "A".repeat(1024 * 1024 + 1);
         let edit = f.store.save_copy(id, "web/Staging", &huge, 2);
         assert!(matches!(edit, Err(Error::CopyTooLarge)));
+    }
+
+    #[test]
+    fn unsaved_edits_survive_a_restart_until_they_are_saved_or_dropped() {
+        let mut f = Fixture::new();
+        f.write("app/.env", "A=1");
+        f.sync();
+        let id = f.only().id;
+        let copy = f.store.duplicate(id, ".env", "Production", 1).unwrap();
+        let unsaved = |f: &Fixture| f.only().files.iter().any(|f| f.unsaved);
+        assert!(!unsaved(&f));
+        f.store
+            .save_draft(id, &copy, Some("A=draftsecret"))
+            .unwrap();
+        assert!(!f.sync());
+
+        // The file on disk is what a restarted app starts from.
+        let path = f.dir.path().join("test.db");
+        for file in [path.clone(), path.with_extension("db-wal")] {
+            let bytes = fs::read(file).unwrap();
+            assert!(!bytes.windows(11).any(|w| w == b"draftsecret"));
+        }
+        let draft = |f: &Fixture| f.store.draft(id, &copy).unwrap().map(|d| d.to_string());
+        assert_eq!(draft(&f).as_deref(), Some("A=draftsecret"));
+        assert!(unsaved(&f));
+        assert_eq!(f.store.file_text(id, &copy).unwrap().as_str(), "A=1");
+
+        f.store.save_copy(id, &copy, "A=2", 2).unwrap();
+        assert_eq!(draft(&f), None);
+        f.store.save_draft(id, &copy, Some("A=3")).unwrap();
+        f.store.save_draft(id, &copy, None).unwrap();
+        assert!(draft(&f).is_none() && !unsaved(&f));
+        let elsewhere = f.store.save_draft(id, ".env", Some("A=3"));
+        assert!(matches!(elsewhere, Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn a_renamed_env_file_can_be_deleted_so_it_is_not_offered_forever() {
+        let mut f = Fixture::new();
+        f.repo("shop", "git@github.com:acme/shop.git");
+        f.write("shop/.env", "A=1");
+        f.write("shop/.env.staging", "A=2");
+        f.sync();
+        let id = f.only().id;
+        let staging = [".env.staging".to_string()];
+        let still_there = f.store.delete_files(id, &staging);
+        assert!(matches!(still_there, Err(Error::NotFound)));
+
+        let old = f.code().join("shop/.env.staging");
+        fs::rename(old, f.code().join("shop/.env.stage")).unwrap();
+        f.sync();
+        assert_eq!(f.store.offer(id).unwrap().unwrap().files, staging);
+        // All or nothing.
+        let mixed = [staging[0].clone(), ".env".into()];
+        assert!(f.store.delete_files(id, &mixed).is_err());
+        assert_eq!(f.only().files.len(), 3);
+        f.store.delete_files(id, &staging).unwrap();
+        assert!(!f.sync());
+        assert!(f.store.offer(id).unwrap().is_none());
+        assert_eq!(f.only().files.len(), 2);
+    }
+
+    #[test]
+    fn a_project_goes_with_its_last_env_file() {
+        let mut f = Fixture::new();
+        f.repo("shop", "git@github.com:acme/shop.git");
+        f.write("shop/.env", "A=1");
+        f.write("api/.env", "A=1");
+        f.write("api/.env.example", "A=");
+        f.sync();
+        let id = |f: &Fixture, name: &str| f.store.project_id(&f.code().join(name)).unwrap();
+        let (shop, api) = (id(&f, "shop").unwrap(), id(&f, "api").unwrap());
+        for name in ["shop", "api"] {
+            fs::remove_file(f.code().join(name).join(".env")).unwrap();
+        }
+        f.sync();
+        for project in [shop, api] {
+            f.store.delete_files(project, &[".env".into()]).unwrap();
+        }
+        // The example file in the other one still says which keys it needs.
+        assert_eq!((id(&f, "shop"), id(&f, "api")), (None, Some(api)));
+        assert!(!f.sync());
+        assert_eq!(id(&f, "shop"), None);
     }
 
     #[test]
