@@ -1,6 +1,6 @@
 # Rencana Env Manager
 
-Aplikasi desktop gratis yang mengumpulkan file `.env` dari semua project ke satu tempat terenkripsi. Semuanya berjalan lokal: tanpa server, tanpa akun, tanpa telemetry.
+Aplikasi desktop gratis untuk Mac, Windows, dan Linux yang mengumpulkan file `.env` dari semua project ke satu tempat terenkripsi. Semuanya berjalan lokal: tanpa server, tanpa akun, tanpa telemetry.
 
 Lisensinya PolyForm Noncommercial 1.0.0: boleh dipakai, diubah, dan dibagikan, asal bukan untuk tujuan komersial.
 
@@ -16,20 +16,34 @@ Lisensinya PolyForm Noncommercial 1.0.0: boleh dipakai, diubah, dan dibagikan, a
 
 | Bagian | Teknologi | Tugas |
 | --- | --- | --- |
-| Aplikasi Mac | Tauri 2, React, TypeScript | Tampilan, kunci Touch ID, export |
+| Aplikasi | Tauri 2, React, TypeScript | Tampilan, kunci sidik jari, export |
 | Inti | Rust | Enkripsi, database, parser `.env`, pemantau folder, soket lokal |
 | Ekstensi editor | TypeScript (VS Code API) | Project di luar folder kode, tawaran restore di dalam editor |
-
-Tauri dipilih supaya versi Windows nanti memakai kode yang sama.
 
 ```
 Folder kode (editor apa pun)  --(pemantau folder)------+
                                                        v
-Editor + ekstensi  --(Unix domain socket)-->  Inti (Rust)  -->  SQLite terenkripsi
+Editor + ekstensi  --(jalur lokal)---------->  Inti (Rust)  -->  SQLite terenkripsi
                                                        ^
                                                        |
-                                                 Aplikasi Mac
+                                          Aplikasi (Mac, Windows, Linux)
 ```
+
+## Satu repo untuk Mac, Windows, dan Linux
+
+Ketiganya dibangun dari repo ini. Mac dikerjakan lebih dulu, lalu Windows, lalu Linux. Sekarang baru Mac yang jalan. Tampilan, enkripsi, database, parser `.env`, pemantau folder, riwayat, dan salinan production dipakai bersama. Yang berbeda hanya bagian yang menyentuh sistem:
+
+| Kebutuhan | Mac (sudah jalan) | Windows (rencana) | Linux (rencana) |
+| --- | --- | --- | --- |
+| Buka kunci | Touch ID atau password Mac | Windows Hello atau PIN | Password akun, atau sidik jari kalau didukung (polkit) |
+| Tempat kunci enkripsi | Keychain | Credential Manager | Secret Service (GNOME Keyring, KWallet) |
+| Jalur ke ekstensi editor | Unix domain socket | Named pipe | Unix domain socket |
+| Notifikasi | Notifikasi macOS | Notifikasi Windows | Notifikasi desktop (freedesktop.org) |
+| Izin file | 0600 | Hanya akun pemiliknya (ACL) | 0600 |
+| Mencari editor | `/Applications` | Folder instalasi Windows | `PATH` dan file `.desktop` |
+| File instalasi | `.dmg` | Installer `.exe` | AppImage, `.deb`, `.rpm` |
+
+Yang perlu diperhatikan di Linux: sebagian komputer tidak punya Secret Service, jadi perlu cara cadangan seperti passphrase. Jumlah folder yang bisa dipantau juga dibatasi sistem (inotify), jadi folder kode yang besar perlu ditangani khusus.
 
 ## Dukungan editor
 
@@ -63,6 +77,8 @@ Project dikenali dari path folder. Kalau folder lamanya sudah tidak ada dan repo
 
 ## Keamanan
 
+Bagian ini menjelaskan versi Mac. Versi Windows dan Linux harus memenuhi aturan yang sama dengan padanannya di tabel atas.
+
 - Seluruh isi file env, termasuk nama key, dienkripsi dengan XChaCha20-Poly1305 lewat library yang sudah teruji.
 - Nama project, path folder, nama file, URL repo, dan tanggal tidak dienkripsi.
 - Kunci enkripsi disimpan di macOS Keychain.
@@ -86,7 +102,8 @@ Project dikenali dari path folder. Kalau folder lamanya sudah tidak ada dan repo
    Tambahan setelah dicoba: salin seluruh isi file, salinan env untuk production yang bisa diedit dan di-export, Touch ID yang muncul sendiri.
 3. **Restore dan ekstensi (selesai 25 Desember 2026).** Tawaran restore setelah clone, ekstensi untuk Antigravity, VS Code, dan Cursor, daftar project yang dikecualikan.
 4. **Rilis Mac.** Code signing dengan sertifikat Developer ID (build lokal sekarang memakai tanda tangan ad-hoc), notarization, file `.dmg`, ekstensi di Open VSX dan VS Code Marketplace.
-5. **Windows.** Windows Hello, Credential Manager, named pipe.
+5. **Windows.** Bagian khusus sistem dipisah sekali supaya ketiga sistem memakai inti yang sama, lalu padanan Windows di tabel atas dibuat. Setiap perubahan di-build dan dites di tiap sistem lewat GitHub Actions. Windows Hello dan installer dicoba di PC Windows sungguhan.
+6. **Linux.** Padanan Linux di tabel atas, dicoba di beberapa distro lewat mesin virtual.
 
 Tahap 1 dianggap selesai kalau: clone atau buat project di folder kode lewat editor apa pun, project-nya muncul di aplikasi lengkap dengan isi dan URL repo, lalu ikut berubah saat `.env` diedit.
 
@@ -97,4 +114,3 @@ Sync cloud, fitur tim, plugin khusus JetBrains, dan perintah CLI.
 ## Belum diputuskan
 
 - Nama final aplikasi. `env-manager` masih sementara.
-- Lisensi open source.

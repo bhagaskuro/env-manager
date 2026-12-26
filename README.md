@@ -1,10 +1,18 @@
 # Env Manager
 
-A Mac app that collects the `.env` files from all your projects in one encrypted place. No cloud, no account, no telemetry, and it works offline.
+A desktop app for Mac, Windows and Linux that collects the `.env` files from all your projects in one encrypted place. No cloud, no account, no telemetry, and it works offline.
+
+| System | Status |
+| --- | --- |
+| Mac | Works, built from source. A signed download is next |
+| Windows | Planned. It doesn't run there yet |
+| Linux | Planned, after Windows. It doesn't run there yet |
+
+All three share this repository. What follows describes the Mac version.
 
 Pick the folder where you keep your code. Every project in it shows up with its env files and its GitHub or GitLab address. New clones, new projects and edits are picked up within a second or so, whichever editor you use. If you delete a project or its `.env`, the last saved values stay in the app.
 
-> Early development. There is no signed download yet, and the editor extension isn't in any marketplace: the app installs it for you. See the [plan](docs/PLAN.md) (in Indonesian).
+> Early development. There is no signed download yet, and the editor extension isn't in any marketplace: the app installs it for you. See the [plan](docs/PLAN.md) (in Indonesian), also for what Windows and Linux still need.
 
 ## What it does
 
@@ -32,7 +40,7 @@ The extension talks to the app through a socket that only your Mac user can open
 
 ## Run it from source
 
-You need macOS 14.5 or later, Xcode Command Line Tools, Node.js and [Rust](https://rustup.rs).
+For now this works on a Mac only. You need macOS 14.5 or later, Xcode Command Line Tools, Node.js and [Rust](https://rustup.rs).
 
 ```sh
 npm install

@@ -2,7 +2,7 @@
 
 Connects your editor to [Env Manager](https://github.com/bhagaskuro/env-manager), a free Mac app that keeps the `.env` files of all your projects in one encrypted place. No cloud, no account.
 
-**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/env-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app, or on Windows and Linux. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
+**You need the app.** [Download it from GitHub](https://github.com/bhagaskuro/env-manager/releases), open it, then allow this editor when it asks. The extension does nothing without the app. For now both work on a Mac only. Windows and Linux are planned. It works in VS Code, Cursor, Antigravity IDE and other editors built on VS Code.
 
 ## What it adds
 
